@@ -102,10 +102,14 @@ export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind
       return `${quoted(text)}${first !== null ? `, first token after ${first} ms` : ""}${finish && finish !== "stop" ? ` (finish: ${finish})` : ""}`;
     }),
     check(secrets, async () => {
-      const res = await client.chat.completions.create(
+      // Shaped like Ask's own request (routes through services/ask/run.ts): streamed, with
+      // tool_choice and usage, so a server that only manages tools without streaming fails here.
+      const s = await client.chat.completions.create(
         {
           ...base(),
-          stream: false,
+          stream: true,
+          stream_options: { include_usage: true },
+          tool_choice: "auto",
           messages: [{ role: "user", content: "What time is it in London? Use the get_time tool." }],
           tools: [
             {
@@ -120,10 +124,22 @@ export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind
         },
         opts(),
       );
-      const call = res.choices[0]?.message?.tool_calls?.[0];
-      if (!call) throw new CheckFailed("no_tool_call", `Answered without calling the tool: ${quoted(res.choices[0]?.message?.content ?? "")}`);
-      if (call.type !== "function") throw new CheckFailed("no_tool_call", `Returned a ${call.type} tool call instead of a function call`);
-      const { name, arguments: args } = call.function;
+      // Tool calls arrive in pieces keyed by index; rebuild the first one as Ask does.
+      let text = "";
+      let name = "";
+      let args = "";
+      let calls = 0;
+      for await (const chunk of s) {
+        const delta = chunk.choices[0]?.delta;
+        text += delta?.content ?? "";
+        for (const tc of delta?.tool_calls ?? []) {
+          calls = Math.max(calls, tc.index + 1);
+          if (tc.index !== 0) continue;
+          name += tc.function?.name ?? "";
+          args += tc.function?.arguments ?? "";
+        }
+      }
+      if (!calls) throw new CheckFailed("no_tool_call", `Answered without calling the tool: ${quoted(text)}`);
       if (name !== "get_time") throw new CheckFailed("bad_tool_call", `Called ${clip(name, 40)}, a tool that was not offered`);
       let zone: unknown;
       try {

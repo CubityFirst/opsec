@@ -1,5 +1,6 @@
 import { toFile } from "openai";
 import { createAskClient, providerRoute } from "./client";
+import { ProviderResponseError } from "./errors";
 import type { AiProvider } from "./provider";
 
 /** OpenAI refuses uploads over 25 MB; stay under it with room for the multipart envelope. */
@@ -51,7 +52,9 @@ export async function transcribeAudio(
     { file, model: route.model },
     { signal: opts.signal, timeout: opts.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS, ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}) },
   );
-  return (res.text ?? "").trim();
+  // "" is a fine answer (silence); a missing `text` is not a transcription at all.
+  if (typeof (res as { text?: unknown }).text !== "string") throw new ProviderResponseError("The provider answered without a transcript (no text field)");
+  return res.text.trim();
 }
 
 /** One second of 16 kHz mono silence as a WAV file: enough to prove the endpoint, model and credentials work. */

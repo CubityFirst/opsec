@@ -30,21 +30,31 @@ const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(bod
 const completion = (message: Record<string, unknown>, finish = "stop") =>
   jsonRes({ id: "c1", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, message: { role: "assistant", content: null, ...message }, finish_reason: finish }] });
 
+const sseChunk = (c: Record<string, unknown>) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "m", ...c })}\n\n`;
+const sseResponse = (body: string) => new Response(body + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+
 function sse(text: string): Response {
-  const chunk = (c: Record<string, unknown>) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "m", ...c })}\n\n`;
-  const body =
-    chunk({ choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] }) +
-    chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
-    "data: [DONE]\n\n";
-  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  return sseResponse(
+    sseChunk({ choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] }) +
+      sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+  );
+}
+
+/** A streamed tool call, its arguments split across chunks as providers send them. */
+function sseToolCall(name: string, args: string): Response {
+  return sseResponse(
+    sseChunk({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "t1", type: "function", function: { name, arguments: args.slice(0, 5) } }] }, finish_reason: null }] }) +
+      sseChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(5) } }] }, finish_reason: null }] }) +
+      sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
+  );
 }
 
 /** A provider that does everything Ask needs, so each probe check can be broken one at a time. */
 function capableProvider(s: Seen): Response {
   if (s.url.endsWith("/audio/transcriptions")) return jsonRes({ text: "Hello there." });
   const body = s.body!;
+  if (body.tools) return sseToolCall("get_time", '{"zone":"Europe/London"}');
   if (body.stream) return sse("OK");
-  if (body.tools) return completion({ tool_calls: [{ id: "t1", type: "function", function: { name: "get_time", arguments: '{"zone":"Europe/London"}' } }] }, "tool_calls");
   return completion({ content: "Red" });
 }
 
@@ -135,14 +145,16 @@ describe("model list and probes", () => {
       expect(s.url).toBe("https://custom.test/v1/chat/completions");
       expect(s.body).toMatchObject({ model: "candidate", reasoning_effort: "none" });
     }
+    // The tool check asks the way Ask does: streamed, with tool_choice and usage.
+    expect(seen.find((s) => s.body!.tools)!.body).toMatchObject({ stream: true, tool_choice: "auto", stream_options: { include_usage: true } });
     const image = seen.find((s) => Array.isArray((s.body!.messages as { content: unknown }[])[0]!.content))!;
     expect(JSON.stringify(image.body)).toContain("data:image/png;base64,");
   });
 
   it("marks each missing capability on its own", async () => {
     installUpstream((s) => {
+      if (s.body!.tools) return sse("It is noon.");
       if (s.body!.stream) return sse("OK");
-      if (s.body!.tools) return completion({ content: "It is noon." });
       return jsonRes({ error: { message: "This model does not support image input" } }, 400);
     });
     const r = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...CONN, probeModel: "text-only", kind: "chat" } });
@@ -150,10 +162,16 @@ describe("model list and probes", () => {
     expect(JSON.stringify(r.body)).toContain("does not support image input");
   });
 
+  it("fails the tool check on a server that cannot stream tool calls", async () => {
+    installUpstream((s) => (s.body!.tools && s.body!.stream ? jsonRes({ error: { message: "Streaming is not supported with tools" } }, 400) : capableProvider(s)));
+    const r = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...CONN, probeModel: "no-stream-tools", kind: "chat" } });
+    expect(r.body).toMatchObject({ stream: { ok: true }, tools: { ok: false, code: "upstream" }, images: { ok: true } });
+  });
+
   it("does not count an empty reply, a made-up tool or a refusal as a pass", async () => {
     installUpstream((s) => {
+      if (s.body!.tools) return sseToolCall("run_shell", "{}");
       if (s.body!.stream) return sse("");
-      if (s.body!.tools) return completion({ tool_calls: [{ id: "t1", type: "function", function: { name: "run_shell", arguments: "{}" } }] }, "tool_calls");
       return completion({ content: "I cannot tell whether it is red or blue." });
     });
     const r = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...CONN, probeModel: "flaky", kind: "chat" } });
@@ -205,6 +223,16 @@ describe("model list and probes", () => {
     await json("/api/ai/settings/models", { method: "POST", body: { baseUrl: "https://gateway.ai.cloudflare.com/v1/other/theirs/compat", model: "openai/x" } });
     expect(seen.map((x) => x.headers.get("cf-aig-authorization"))).toEqual(["Bearer stored-gw-token", null]);
     await json("/api/ai/settings", { method: "DELETE" });
+  });
+
+  it("redacts short keys, and keys that straddle the message length limit", async () => {
+    installUpstream(() => jsonRes({ error: { message: `${"x".repeat(270)} key k7short and then sk-straddling-the-cut-0123456789` } }, 401));
+    for (const apiKey of ["k7short", "sk-straddling-the-cut-0123456789"]) {
+      const r = await json<AiModelsResult>("/api/ai/settings/models", { method: "POST", body: { ...CONN, apiKey } });
+      const out = JSON.stringify(r.body);
+      expect(out).not.toContain(apiKey);
+      expect(out).not.toContain(apiKey.slice(0, 8));
+    }
   });
 
   it("probes a transcription model with a short WAV and no chat extras", async () => {
@@ -286,6 +314,15 @@ describe("dictation", () => {
     });
     const r = await api("/api/ask/transcribe", { method: "POST", body: stream, headers: { "content-type": "multipart/form-data; boundary=x" } });
     expect(r.status).toBe(413);
+  });
+
+  it("treats a 200 without a transcript as a failure, not as silence", async () => {
+    installUpstream(() => jsonRes({}));
+    const r = await upload(clip());
+    expect(r.status).toBe(502);
+    expect(((await r.json()) as { error: { message: string } }).error.message).toContain("without a transcript");
+    const probe = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...CONN, probeModel: "gpt-transcribe", kind: "transcribe" } });
+    expect(probe.body).toMatchObject({ transcribe: { ok: false, code: "bad_response" } });
   });
 
   it("passes provider failures on as 502 with the provider's message", async () => {

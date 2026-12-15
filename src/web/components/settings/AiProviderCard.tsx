@@ -133,6 +133,8 @@ export function AiProviderCard() {
   });
 
   const afterChange = (out: { active: AiProviderView }) => {
+    // Save or "Use deployment settings" may switch provider: list its models afresh.
+    setModels(null);
     setForm(fromView(out.active));
     setPreset(guessPreset(out.active.baseUrl));
     setClearKey(false);
@@ -358,7 +360,8 @@ export function AiProviderCard() {
           loadingModels={listModels.isPending}
           onLoadModels={loadModels}
           connection={payload}
-          connectionKey={connKey}
+          // Results also depend on the extra request fields (reasoning_effort and friends).
+          connectionKey={`${connKey}|${form.extraBody.trim()}`}
           current={{ model: form.model.trim(), transcribeModel: form.transcribeModel.trim() }}
           onUse={(kind, id) => {
             set(kind === "chat" ? { model: id, label: relabel(form.label, form.model, id) } : { transcribeModel: id });

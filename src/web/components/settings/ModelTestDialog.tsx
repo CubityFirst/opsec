@@ -104,8 +104,13 @@ export function ModelTestDialog({
     [],
   );
 
-  // Results describe one connection: a different base URL, key or headers makes them stale.
-  useEffect(() => setRows({}), [connectionKey]);
+  // Results describe one connection and extra body: any change makes them stale, and a run
+  // still going for the old one stops starting probes.
+  useEffect(() => {
+    runId.current++;
+    setRunning(false);
+    setRows({});
+  }, [connectionKey]);
 
   const toggle = (id: string, on: boolean) => setSelected((s) => (on ? (s.includes(id) || s.length >= MAX_SELECTED ? s : [...s, id]) : s.filter((x) => x !== id)));
 

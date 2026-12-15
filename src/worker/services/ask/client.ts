@@ -57,10 +57,12 @@ export function providerSecrets(p: Pick<AiProvider, "apiKey" | "extraHeaders">):
   const out: string[] = [];
   if (hasProviderKey(p)) out.push(p.apiKey.trim());
   try {
-    for (const v of Object.values(extraHeaders(p))) {
-      out.push(v);
+    for (const [name, v] of Object.entries(extraHeaders(p))) {
       const m = /^\s*(?:bearer|basic)\s+(.+)$/i.exec(v);
       if (m) out.push(m[1]!.trim());
+      // Every credential-looking header, however short; other headers only when long enough
+      // to be one, so a flag like {"cf-aig-collect-log-payload":"false"} does not blank "false".
+      if (m || /auth|token|key|secret|password|session|cookie/i.test(name) || v.trim().length >= 8) out.push(v.trim());
     }
   } catch {
     /* invalid JSON: nothing was sent */
