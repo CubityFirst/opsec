@@ -80,6 +80,7 @@ export default defineConfig((ctx) => {
 						AI_MODEL: bindings.text("openai/gpt-5.6-luna"),
 						AI_LABEL: bindings.text("gpt-5.6-luna via AI Gateway"),
 						AI_EXTRA_BODY: bindings.text("{\"reasoning_effort\":\"none\"}"),
+						AI_TRANSCRIBE_MODEL: bindings.text("openai/gpt-transcribe"),
 						// The resources keep the project's old name; Cloudflare cannot rename them.
 						DB: bindings.d1({
 							name: "nexus-db",
@@ -107,7 +108,8 @@ export default defineConfig((ctx) => {
 					//   AUTH_PROVIDER_LABEL  name on the sign-in button (default "SSO")
 					//   oidc mode            OIDC_ISSUER, OIDC_CLIENT_ID, ACCESS_ALLOWED_EMAILS (comma-separated verified
 					//                        emails; accounts with the `admin` role are always allowed)
-					//   Ask                  AI_BASE_URL, AI_MODEL, AI_LABEL, AI_EXTRA_BODY — or configure Ask from the
+					//   Ask                  AI_BASE_URL, AI_MODEL, AI_LABEL, AI_EXTRA_BODY, AI_TRANSCRIBE_MODEL (dictation,
+					//                        e.g. "gpt-transcribe" on OpenAI) — or configure Ask from the
 					//                        Account page after deploying (docs/ask.md). Put spend limits on the
 					//                        provider / AI Gateway.
 					//   TIMEZONE             IANA zone you live in (e.g. "Europe/London"); Ask uses the browser's zone

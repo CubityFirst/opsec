@@ -20,7 +20,7 @@ export interface ListResult<T> {
 
 export interface ApiErrorBody {
   error: {
-    code: "validation_error" | "not_found" | "conflict" | "payload_too_large" | "bad_request" | "unauthorized" | "forbidden" | "geocode_unavailable" | "internal";
+    code: "validation_error" | "not_found" | "conflict" | "payload_too_large" | "bad_request" | "unauthorized" | "forbidden" | "geocode_unavailable" | "transcribe_unavailable" | "internal";
     message: string;
     issues?: unknown[];
   };

@@ -22,6 +22,8 @@ export interface AppVars {
   AI_EXTRA_BODY?: string;
   AI_API_KEY?: string;
   AI_EXTRA_HEADERS?: string;
+  /** Speech-to-text model for dictation, on the same connection as AI_MODEL; unset = no dictation. */
+  AI_TRANSCRIBE_MODEL?: string;
   /** IANA zone the owner lives in (e.g. "Europe/London"): the clock Ask and MCP quote when the request names none. */
   TIMEZONE?: string;
   /** Test hook: route provider calls to globalThis.__askFakeUpstream. */

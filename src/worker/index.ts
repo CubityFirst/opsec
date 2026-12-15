@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import type { AppEnv } from "./env";
 import { ApiError, errorHandler } from "./lib/errors";
 import { isLocalDev, rejectCrossSite, requireAuth, sessionMiddleware } from "./middleware/auth";
+import { TRANSCRIBE_BODY_LIMIT } from "./services/ask/transcribe";
 import { resolveBranding } from "./services/branding";
 import activity from "./routes/activity";
 import aiSettings from "./routes/ai-settings";
@@ -57,7 +58,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  "Permissions-Policy": "camera=(), microphone=(), geolocation=(self), payment=(), usb=()",
+  "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self), payment=(), usb=()",
   "Content-Security-Policy": [
     "default-src 'self'",
     "script-src 'self'",
@@ -107,14 +108,16 @@ app.use("/api/*", async (c, next) => {
 });
 // Sign-in state for every API request, then a hard gate for everything that is
 // not public (health, /api/auth/*, and local seeding in development).
-// Body size ceiling for JSON routes; uploads and Ask (images) have their own limits.
+// Body size ceiling for JSON routes; uploads, Ask (images) and dictation (audio) have their own limits.
 const JSON_BODY_LIMIT = 1024 * 1024;
 const ASK_BODY_LIMIT = 12 * 1024 * 1024;
 app.use("/api/*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
   const isUpload = /^\/api\/contacts\/[^/]+\/avatar$/.test(path) || /^\/api\/interactions\/[^/]+\/files$/.test(path);
   if (!isUpload && c.req.method !== "GET" && c.req.method !== "HEAD") {
-    const limit = path === "/api/ask" ? ASK_BODY_LIMIT : JSON_BODY_LIMIT;
+    // Dictation also counts the body as it streams (readLimited in routes/ask.ts), which
+    // covers uploads that arrive without a Content-Length.
+    const limit = path === "/api/ask" ? ASK_BODY_LIMIT : path === "/api/ask/transcribe" ? TRANSCRIBE_BODY_LIMIT : JSON_BODY_LIMIT;
     const len = Number(c.req.header("content-length") ?? "0");
     if (len > limit) throw ApiError.tooLarge(`Request body exceeds ${Math.round(limit / 1024 / 1024)} MB`);
   }

@@ -28,6 +28,13 @@ export function useAskConfig() {
   return useQuery({ queryKey: ["ask", "config"], queryFn: () => api.get<AskConfig>("/api/ask/config"), staleTime: Infinity });
 }
 
+/** Speech to text for dictation; the recording is not kept anywhere. */
+export function transcribe(audio: Blob): Promise<{ text: string }> {
+  const form = new FormData();
+  form.append("audio", audio, "dictation");
+  return api.upload<{ text: string }>("/api/ask/transcribe", form);
+}
+
 export interface TrailItem {
   id: string;
   name: string;

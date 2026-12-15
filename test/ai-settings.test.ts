@@ -50,6 +50,7 @@ describe("AI provider settings", () => {
       model: "test-model",
       label: "test",
       extraBody: '{"parallel_tool_calls":true}',
+      transcribeModel: "test-transcribe",
       apiKeySet: false,
       extraHeaderNames: ["x-test-header"],
     });
@@ -79,7 +80,8 @@ describe("AI provider settings", () => {
     expect(JSON.parse(row!.value).apiKeyEnc).toMatch(/^v1\./);
 
     const cfg = await json("/api/ask/config");
-    expect(cfg.body).toEqual({ label: "Custom", model: "custom-model" });
+    // Saved without a transcription model: dictation is off, the env one does not leak in.
+    expect(cfg.body).toEqual({ label: "Custom", model: "custom-model", transcribe: false });
 
     // Test with omitted secrets: the stored key and headers are used, the env ones are not.
     const seen = installUpstream(okCompletion);
@@ -114,6 +116,6 @@ describe("AI provider settings", () => {
     expect(r.body.source).toBe("env");
     expect(r.body.active.model).toBe("test-model");
     const cfg = await json("/api/ask/config");
-    expect(cfg.body).toEqual({ label: "test", model: "test-model" });
+    expect(cfg.body).toEqual({ label: "test", model: "test-model", transcribe: true });
   });
 });

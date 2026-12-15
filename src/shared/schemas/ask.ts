@@ -112,6 +112,8 @@ export type AskEvent =
 export interface AskConfig {
   label: string;
   model: string;
+  /** A transcription model is configured, so the composer offers dictation. */
+  transcribe: boolean;
 }
 
 /**
