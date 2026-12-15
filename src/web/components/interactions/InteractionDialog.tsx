@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { appendDictation, DictateButton } from "@/components/DictateButton";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { errorMessage } from "@/lib/api";
 import { INTERACTION_LABELS, formatBytes, fromDateTimeLocal, toDateTimeLocal } from "@/lib/format";
@@ -191,8 +192,19 @@ export function InteractionDialog({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="i-body">Details</Label>
-            <Controller control={control} name="body" render={({ field }) => <MentionTextarea id="i-body" rows={5} value={field.value} onChange={field.onChange} />} />
+            <Controller
+              control={control}
+              name="body"
+              render={({ field }) => (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="i-body">Details</Label>
+                    <DictateButton label="Dictate notes" onText={(text) => field.onChange(appendDictation(field.value ?? "", text))} />
+                  </div>
+                  <MentionTextarea id="i-body" rows={5} value={field.value} onChange={field.onChange} />
+                </>
+              )}
+            />
           </div>
 
           <div className="flex flex-col gap-1.5">

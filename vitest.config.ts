@@ -87,6 +87,7 @@ export default defineConfig(async () => {
             AI_API_KEY: "none",
             AI_EXTRA_HEADERS: '{"x-test-header":"yes"}',
             AI_EXTRA_BODY: '{"parallel_tool_calls":true}',
+            AI_TRANSCRIBE_MODEL: "test-transcribe",
             ASK_FAKE_UPSTREAM: "1",
             GEOCODE_FAKE_UPSTREAM: "1",
           },

@@ -35,11 +35,11 @@ export function hasProviderKey(p: Pick<AiProvider, "apiKey">): boolean {
  * Anthropic's compatibility layer, llama.cpp, OpenRouter… Selected purely by
  * configuration (docs/ask.md): the app's saved settings, else the deployment vars.
  */
-export function createAskClient(p: AiProvider, fetchImpl?: typeof fetch): OpenAI {
-  if (!p.baseUrl) throw new Error("Ask is not configured: no base URL");
+export function createAskClient(p: AiProvider, fetchImpl?: typeof fetch, baseUrl = p.baseUrl): OpenAI {
+  if (!baseUrl) throw new Error("Ask is not configured: no base URL");
   const keyed = hasProviderKey(p);
   return new OpenAI({
-    baseURL: p.baseUrl,
+    baseURL: baseUrl,
     apiKey: keyed ? p.apiKey : "none",
     defaultHeaders: keyed ? extraHeaders(p) : { ...extraHeaders(p), Authorization: null },
     maxRetries: 1,
@@ -49,5 +49,31 @@ export function createAskClient(p: AiProvider, fetchImpl?: typeof fetch): OpenAI
 }
 
 export function askConfig(p: AiProvider): AskConfig {
-  return { label: p.label || p.model || "not configured", model: p.model };
+  return { label: p.label || p.model || "not configured", model: p.model, transcribe: !!(p.baseUrl && p.transcribeModel) };
+}
+
+const GATEWAY_COMPAT = /^(https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[^/]+\/[^/]+)\/compat\/?$/i;
+
+export interface ProviderRoute {
+  /** Base URL for the call. */
+  baseUrl: string;
+  /** Model name as that base URL expects it. */
+  model: string;
+  /** Prepended to ids from a model list so they match what `model` settings expect. */
+  prefix: string;
+}
+
+/**
+ * Where calls other than chat completions (model list, transcription) go. Cloudflare AI
+ * Gateway's /compat endpoint only speaks chat completions with `{provider}/{model}` ids, so
+ * for those the gateway's provider route (…/{gateway}/{provider}) is used with the bare
+ * model name; `defaultProvider` covers an id without a provider part. Anything else is
+ * called as configured.
+ */
+export function providerRoute(baseUrl: string, model: string, defaultProvider = "openai"): ProviderRoute {
+  const m = GATEWAY_COMPAT.exec(baseUrl.trim());
+  if (!m) return { baseUrl, model, prefix: "" };
+  const slash = model.indexOf("/");
+  const provider = slash > 0 ? model.slice(0, slash) : defaultProvider;
+  return { baseUrl: `${m[1]}/${provider}`, model: slash > 0 ? model.slice(slash + 1) : model, prefix: `${provider}/` };
 }

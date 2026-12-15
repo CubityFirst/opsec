@@ -57,7 +57,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  "Permissions-Policy": "camera=(), microphone=(), geolocation=(self), payment=(), usb=()",
+  "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self), payment=(), usb=()",
   "Content-Security-Policy": [
     "default-src 'self'",
     "script-src 'self'",

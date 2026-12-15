@@ -18,6 +18,8 @@ interface StoredAi {
   model: string;
   label: string;
   extraBody: string;
+  /** Absent on rows saved before dictation existed: those fall back to AI_TRANSCRIBE_MODEL. */
+  transcribeModel?: string;
   apiKeyEnc: string;
   extraHeadersEnc: string;
 }
@@ -27,7 +29,7 @@ function secretKey(env: SecretEnv): string {
   return env.SESSION_SECRET;
 }
 
-export async function loadStoredProvider(db: Db, env: SecretEnv): Promise<{ provider: AiProvider; updatedAt: string; secretsUnreadable: boolean } | null> {
+export async function loadStoredProvider(db: Db, env: AiEnv & SecretEnv): Promise<{ provider: AiProvider; updatedAt: string; secretsUnreadable: boolean } | null> {
   const row = await db.select().from(schema.appSettings).where(eq(schema.appSettings.key, KEY)).get();
   if (!row) return null;
   const v = row.value as unknown as StoredAi;
@@ -46,7 +48,15 @@ export async function loadStoredProvider(db: Db, env: SecretEnv): Promise<{ prov
   const apiKey = await open(v.apiKeyEnc);
   const extraHeaders = await open(v.extraHeadersEnc);
   return {
-    provider: { baseUrl: v.baseUrl, model: v.model, label: v.label, extraBody: v.extraBody, apiKey, extraHeaders },
+    provider: {
+      baseUrl: v.baseUrl,
+      model: v.model,
+      label: v.label,
+      extraBody: v.extraBody,
+      transcribeModel: v.transcribeModel ?? env.AI_TRANSCRIBE_MODEL ?? "",
+      apiKey,
+      extraHeaders,
+    },
     updatedAt: row.updatedAt,
     secretsUnreadable,
   };
@@ -82,6 +92,7 @@ export async function mergeProvider(db: Db, env: AiEnv & SecretEnv, input: AiSet
     model: input.model,
     label: input.label,
     extraBody: input.extraBody,
+    transcribeModel: input.transcribeModel,
     apiKey: input.apiKey ?? (sameOrigin ? active.apiKey : ""),
     extraHeaders: input.extraHeaders ?? (sameOrigin ? active.extraHeaders : ""),
   };
@@ -94,6 +105,7 @@ export async function saveProvider(db: Db, env: AiEnv & SecretEnv, input: AiSett
     model: p.model,
     label: p.label,
     extraBody: p.extraBody,
+    transcribeModel: p.transcribeModel,
     apiKeyEnc: p.apiKey ? await encryptString(secretKey(env), p.apiKey) : "",
     extraHeadersEnc: p.extraHeaders ? await encryptString(secretKey(env), p.extraHeaders) : "",
   };
@@ -116,7 +128,9 @@ export function providerView(p: AiProvider): AiProviderView {
   } catch {
     names = ["(invalid JSON)"];
   }
-  return { baseUrl: p.baseUrl, model: p.model, label: p.label, extraBody: p.extraBody, apiKeySet: hasProviderKey(p), extraHeaderNames: names };
+  return { baseUrl: p.baseUrl, model: p.model, label: p.label, extraBody: p.extraBody,
+    transcribeModel: p.transcribeModel,
+    apiKeySet: hasProviderKey(p), extraHeaderNames: names };
 }
 
 export async function settingsOut(db: Db, env: AiEnv & SecretEnv): Promise<AiSettingsOut> {

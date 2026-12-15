@@ -1,7 +1,7 @@
-import { CheckCircle2Icon, FlaskConicalIcon, SaveIcon, SparklesIcon, Undo2Icon, XCircleIcon } from "lucide-react";
+import { CheckCircle2Icon, FlaskConicalIcon, ListChecksIcon, SaveIcon, SparklesIcon, Undo2Icon, XCircleIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { AI_PRESETS, type AiProviderView, type AiSettingsInput, type AiTestResult } from "@shared/schemas/ai-settings";
+import { AI_PRESETS, type AiModelsResult, type AiProviderView, type AiSettingsInput, type AiTestResult } from "@shared/schemas/ai-settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,20 +10,23 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/api";
-import { useAiSettings, useResetAiSettings, useSaveAiSettings, useTestAiSettings } from "@/lib/queries/ai-settings";
+import { useAiSettings, useListAiModels, useResetAiSettings, useSaveAiSettings, useTestAiSettings } from "@/lib/queries/ai-settings";
+import { ModelPicker } from "./ModelPicker";
+import { ModelTestDialog } from "./ModelTestDialog";
 
 interface FormState {
   baseUrl: string;
   model: string;
   label: string;
   extraBody: string;
+  transcribeModel: string;
   /** Secrets start blank: blank means "keep what is stored". */
   apiKey: string;
   extraHeaders: string;
 }
 
 function fromView(v: AiProviderView): FormState {
-  return { baseUrl: v.baseUrl, model: v.model, label: v.label, extraBody: v.extraBody, apiKey: "", extraHeaders: "" };
+  return { baseUrl: v.baseUrl, model: v.model, label: v.label, extraBody: v.extraBody, transcribeModel: v.transcribeModel, apiKey: "", extraHeaders: "" };
 }
 
 function guessPreset(baseUrl: string): string {
@@ -35,12 +38,23 @@ function guessPreset(baseUrl: string): string {
   return "custom";
 }
 
+const bareModel = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+
+/** Keep the Ask header label in step with a model change when it names the old model ("gpt-x via AI Gateway"). */
+function relabel(label: string, from: string, to: string): string {
+  const old = bareModel(from);
+  return old && label.includes(old) ? label.replace(old, bareModel(to)) : label;
+}
+
 /** Admin-only editor for the Ask model provider; overrides the deployment's AI_* vars on the fly. */
 export function AiProviderCard() {
   const settings = useAiSettings();
   const save = useSaveAiSettings();
   const reset = useResetAiSettings();
   const test = useTestAiSettings();
+  const listModels = useListAiModels();
+  const [models, setModels] = useState<AiModelsResult | null>(null);
+  const [testingModels, setTestingModels] = useState(false);
   const [form, setForm] = useState<FormState | null>(null);
   const [preset, setPreset] = useState("custom");
   const [clearKey, setClearKey] = useState(false);
@@ -70,7 +84,11 @@ export function AiProviderCard() {
   const active = data.active;
   const presetInfo = AI_PRESETS.find((p) => p.id === preset);
   const busy = save.isPending || reset.isPending || test.isPending;
-  const set = (patch: Partial<FormState>) => setForm((f) => (f ? { ...f, ...patch } : f));
+  const set = (patch: Partial<FormState>) => {
+    // A different connection may offer different models: list them again on next open.
+    if ("baseUrl" in patch || "apiKey" in patch || "extraHeaders" in patch) setModels(null);
+    setForm((f) => (f ? { ...f, ...patch } : f));
+  };
 
   const applyPreset = (id: string) => {
     setPreset(id);
@@ -78,7 +96,15 @@ export function AiProviderCard() {
     if (!p) return;
     let baseUrl = p.baseUrl;
     if (id === "cloudflare-gateway" && data.env.baseUrl.includes("gateway.ai.cloudflare.com")) baseUrl = data.env.baseUrl;
-    set({ baseUrl: baseUrl || form.baseUrl, model: p.model || form.model, label: p.label, extraBody: p.extraBody, extraHeaders: p.extraHeaders, apiKey: "" });
+    set({
+      baseUrl: baseUrl || form.baseUrl,
+      model: p.model || form.model,
+      label: p.label,
+      extraBody: p.extraBody,
+      transcribeModel: p.transcribeModel,
+      extraHeaders: p.extraHeaders,
+      apiKey: "",
+    });
     setResult(null);
   };
 
@@ -87,6 +113,7 @@ export function AiProviderCard() {
     model: form.model.trim(),
     label: form.label.trim(),
     extraBody: form.extraBody.trim(),
+    transcribeModel: form.transcribeModel.trim(),
     apiKey: form.apiKey ? form.apiKey : clearKey ? "" : undefined,
     extraHeaders: form.extraHeaders.trim() ? form.extraHeaders.trim() : clearHeaders ? "" : undefined,
   });
@@ -98,6 +125,12 @@ export function AiProviderCard() {
     setClearHeaders(false);
     setResult(null);
   };
+
+  const loadModels = () =>
+    listModels.mutate(payload(), {
+      onSuccess: setModels,
+      onError: (e) => setModels({ ok: false, code: "error", message: errorMessage(e) }),
+    });
 
   const onTest = () => {
     setResult(null);
@@ -162,12 +195,39 @@ export function AiProviderCard() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid content-start gap-1.5">
             <Label htmlFor="ai-model">Model</Label>
-            <Input id="ai-model" value={form.model} onChange={(e) => set({ model: e.target.value })} placeholder="e.g. gpt-4.1-mini" spellCheck={false} />
+            <ModelPicker
+              id="ai-model"
+              value={form.model}
+              onChange={(model) => set({ model, label: relabel(form.label, form.model, model) })}
+              prefer="chat"
+              models={models}
+              loading={listModels.isPending}
+              onLoad={loadModels}
+              placeholder="model name as the provider expects it"
+            />
           </div>
           <div className="grid content-start gap-1.5">
             <Label htmlFor="ai-label">Label</Label>
             <Input id="ai-label" value={form.label} onChange={(e) => set({ label: e.target.value })} placeholder="shown in the Ask header" />
           </div>
+        </div>
+
+        <div className="grid content-start gap-1.5">
+          <Label htmlFor="ai-transcribe-model">Dictation model</Label>
+          <ModelPicker
+            id="ai-transcribe-model"
+            value={form.transcribeModel}
+            onChange={(transcribeModel) => set({ transcribeModel })}
+            prefer="transcribe"
+            models={models}
+            loading={listModels.isPending}
+            onLoad={loadModels}
+            placeholder="blank turns dictation off"
+          />
+          <p className="text-xs text-muted-foreground">
+            Speech to text for the microphone in Ask and interaction notes, on the same connection ({"{base}"}/audio/transcriptions). OpenAI's is
+            gpt-transcribe.
+          </p>
         </div>
 
         <div className="grid content-start gap-1.5">
@@ -251,6 +311,9 @@ export function AiProviderCard() {
           <Button type="button" variant="outline" onClick={onTest} disabled={busy || !form.baseUrl.trim() || !form.model.trim()}>
             <FlaskConicalIcon /> Test
           </Button>
+          <Button type="button" variant="outline" onClick={() => setTestingModels(true)} disabled={busy || !form.baseUrl.trim()}>
+            <ListChecksIcon /> Test models…
+          </Button>
           <Button type="button" onClick={onSave} disabled={busy || !form.baseUrl.trim() || !form.model.trim()}>
             <SaveIcon /> Save
           </Button>
@@ -262,6 +325,20 @@ export function AiProviderCard() {
           )}
         </div>
         {data.source === "db" && data.updatedAt && <p className="text-xs text-muted-foreground">Saved {new Date(data.updatedAt).toLocaleString()}.</p>}
+        <ModelTestDialog
+          open={testingModels}
+          onOpenChange={setTestingModels}
+          models={models}
+          loadingModels={listModels.isPending}
+          onLoadModels={loadModels}
+          connection={payload}
+          current={{ model: form.model.trim(), transcribeModel: form.transcribeModel.trim() }}
+          onUse={(kind, id) => {
+            set(kind === "chat" ? { model: id, label: relabel(form.label, form.model, id) } : { transcribeModel: id });
+            setResult(null);
+            toast.success(`${id} is in the form. Save to use it.`);
+          }}
+        />
       </CardContent>
     </Card>
   );

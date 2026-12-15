@@ -1,0 +1,231 @@
+import { env } from "cloudflare:test";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AiModelsResult, AiProbeResult, AiSettingsOut } from "@shared/schemas/ai-settings";
+import { modelKind } from "@shared/schemas/ai-settings";
+import { api, apiAs, json } from "./helpers";
+
+type Seen = { method: string; url: string; headers: Headers; body: Record<string, unknown> | null; form: FormData | null };
+
+function installUpstream(respond: (seen: Seen) => Response | Promise<Response>): Seen[] {
+  const seen: Seen[] = [];
+  (globalThis as { __askFakeUpstream?: typeof fetch }).__askFakeUpstream = async (input, init) => {
+    const req = new Request(input, init);
+    const type = req.headers.get("content-type") ?? "";
+    const s: Seen = {
+      method: req.method,
+      url: req.url,
+      headers: req.headers,
+      body: type.includes("json") ? JSON.parse(await req.text()) : null,
+      form: type.includes("multipart/form-data") ? await req.formData() : null,
+    };
+    seen.push(s);
+    return respond(s);
+  };
+  return seen;
+}
+
+const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const completion = (message: Record<string, unknown>, finish = "stop") =>
+  jsonRes({ id: "c1", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, message: { role: "assistant", content: null, ...message }, finish_reason: finish }] });
+
+function sse(text: string): Response {
+  const chunk = (c: Record<string, unknown>) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "m", ...c })}\n\n`;
+  const body =
+    chunk({ choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] }) +
+    chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
+    "data: [DONE]\n\n";
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
+/** A provider that does everything Ask needs, so each probe check can be broken one at a time. */
+function capableProvider(s: Seen): Response {
+  if (s.url.endsWith("/audio/transcriptions")) return jsonRes({ text: "Hello there." });
+  const body = s.body!;
+  if (body.stream) return sse("OK");
+  if (body.tools) return completion({ tool_calls: [{ id: "t1", type: "function", function: { name: "get_time", arguments: '{"zone":"Europe/London"}' } }] }, "tool_calls");
+  return completion({ content: "Red" });
+}
+
+const CONN = { baseUrl: "https://custom.test/v1", model: "", label: "", apiKey: "sk-test" };
+const GATEWAY = "https://gateway.ai.cloudflare.com/v1/acct/gw/compat";
+
+describe("model list and probes", () => {
+  afterEach(() => {
+    delete (globalThis as { __askFakeUpstream?: unknown }).__askFakeUpstream;
+  });
+
+  it("groups model ids by what they are for", () => {
+    expect(modelKind("gpt-6.1-luna")).toBe("chat");
+    expect(modelKind("gpt-transcribe")).toBe("transcribe");
+    expect(modelKind("whisper-1")).toBe("transcribe");
+    expect(modelKind("gpt-live-transcribe")).toBe("other");
+    expect(modelKind("text-embedding-3-large")).toBe("other");
+    expect(modelKind("gpt-image-1")).toBe("other");
+  });
+
+  it("is admin-only", async () => {
+    const user = { sub: "plain-user", roles: ["user"], email: "allowed@example.com", emailVerified: true };
+    const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(CONN) };
+    expect((await apiAs(user, "/api/ai/settings/models", init)).status).toBe(403);
+    expect((await apiAs(user, "/api/ai/settings/probe", { ...init, body: JSON.stringify({ ...CONN, probeModel: "m", kind: "chat" }) })).status).toBe(403);
+  });
+
+  it("lists the provider's models for an unsaved connection, sorted and grouped", async () => {
+    const seen = installUpstream(() =>
+      jsonRes({
+        object: "list",
+        data: [
+          { id: "whisper-1", object: "model", created: 1677532384, owned_by: "openai-internal" },
+          { id: "gpt-6.1-luna", object: "model", created: 1760000000, owned_by: "system" },
+          { id: "text-embedding-3-small", object: "model", created: 0, owned_by: "" },
+        ],
+      }),
+    );
+    const r = await json<AiModelsResult>("/api/ai/settings/models", { method: "POST", body: CONN });
+    expect(r.status).toBe(200);
+    expect(seen[0]).toMatchObject({ method: "GET", url: "https://custom.test/v1/models" });
+    expect(seen[0]!.headers.get("authorization")).toBe("Bearer sk-test");
+    expect(r.body).toEqual({
+      ok: true,
+      models: [
+        { id: "gpt-6.1-luna", kind: "chat", ownedBy: "system", created: 1760000000 },
+        { id: "text-embedding-3-small", kind: "other", ownedBy: null, created: null },
+        { id: "whisper-1", kind: "transcribe", ownedBy: "openai-internal", created: 1677532384 },
+      ],
+    });
+  });
+
+  it("lists through AI Gateway's provider route, since /compat has no model list, and prefixes the ids", async () => {
+    const seen = installUpstream(() => jsonRes({ object: "list", data: [{ id: "gpt-transcribe", object: "model", created: 1, owned_by: "system" }] }));
+    const r = await json<AiModelsResult>("/api/ai/settings/models", {
+      method: "POST",
+      body: { baseUrl: GATEWAY, model: "openai/gpt-6.1-luna", apiKey: "none", extraHeaders: '{"cf-aig-authorization":"Bearer gw"}' },
+    });
+    expect(seen[0]!.url).toBe("https://gateway.ai.cloudflare.com/v1/acct/gw/openai/models");
+    expect(seen[0]!.headers.get("authorization")).toBeNull();
+    expect(seen[0]!.headers.get("cf-aig-authorization")).toBe("Bearer gw");
+    expect(r.body).toEqual({ ok: true, models: [{ id: "openai/gpt-transcribe", kind: "transcribe", ownedBy: "system", created: 1 }] });
+  });
+
+  it("reports a provider without a model list as a result, not an error", async () => {
+    installUpstream(() => jsonRes({ error: { message: "Not found" } }, 404));
+    const r = await json<AiModelsResult>("/api/ai/settings/models", { method: "POST", body: CONN });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: false, code: "upstream" });
+  });
+
+  it("probes a chat model for streaming, tools and images with the extra body", async () => {
+    const seen = installUpstream(capableProvider);
+    const r = await json<AiProbeResult>("/api/ai/settings/probe", {
+      method: "POST",
+      body: { ...CONN, model: "configured-model", extraBody: '{"reasoning_effort":"none"}', probeModel: "candidate", kind: "chat" },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      kind: "chat",
+      model: "candidate",
+      stream: { ok: true },
+      tools: { ok: true, detail: 'Called get_time({"zone":"Europe/London"})' },
+      images: { ok: true },
+    });
+    expect(seen).toHaveLength(3);
+    for (const s of seen) {
+      expect(s.url).toBe("https://custom.test/v1/chat/completions");
+      expect(s.body).toMatchObject({ model: "candidate", reasoning_effort: "none" });
+    }
+    const image = seen.find((s) => Array.isArray((s.body!.messages as { content: unknown }[])[0]!.content))!;
+    expect(JSON.stringify(image.body)).toContain("data:image/png;base64,");
+  });
+
+  it("marks each missing capability on its own", async () => {
+    installUpstream((s) => {
+      if (s.body!.stream) return sse("OK");
+      if (s.body!.tools) return completion({ content: "It is noon." });
+      return jsonRes({ error: { message: "This model does not support image input" } }, 400);
+    });
+    const r = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...CONN, probeModel: "text-only", kind: "chat" } });
+    expect(r.body).toMatchObject({ stream: { ok: true }, tools: { ok: false, code: "no_tool_call" }, images: { ok: false, code: "upstream" } });
+    expect(JSON.stringify(r.body)).toContain("does not support image input");
+  });
+
+  it("probes a transcription model with a short WAV and no chat extras", async () => {
+    const seen = installUpstream(capableProvider);
+    const r = await json<AiProbeResult>("/api/ai/settings/probe", {
+      method: "POST",
+      body: { ...CONN, extraBody: '{"reasoning_effort":"none"}', probeModel: "gpt-transcribe", kind: "transcribe" },
+    });
+    expect(r.body).toMatchObject({ kind: "transcribe", model: "gpt-transcribe", transcribe: { ok: true } });
+    expect(seen[0]!.url).toBe("https://custom.test/v1/audio/transcriptions");
+    expect(seen[0]!.form!.get("model")).toBe("gpt-transcribe");
+    expect(seen[0]!.form!.get("reasoning_effort")).toBeNull();
+    const file = seen[0]!.form!.get("file") as File;
+    expect(file.name).toBe("dictation.wav");
+    expect(file.size).toBe(44 + 32_000);
+  });
+});
+
+describe("dictation", () => {
+  afterEach(() => {
+    delete (globalThis as { __askFakeUpstream?: unknown }).__askFakeUpstream;
+  });
+
+  const upload = (audio: Blob | string | null, as?: Parameters<typeof apiAs>[0]) => {
+    const form = new FormData();
+    if (audio !== null) form.append("audio", audio as Blob);
+    const init = { method: "POST", body: form };
+    return as ? apiAs(as, "/api/ask/transcribe", init) : api("/api/ask/transcribe", init);
+  };
+  const clip = (type = "audio/webm;codecs=opus") => new Blob([new Uint8Array([26, 69, 223, 163, 1, 2, 3])], { type });
+
+  it("sends the recording to the transcription model and returns the text", async () => {
+    const seen = installUpstream(capableProvider);
+    // Any signed-in user may dictate, not only admins.
+    const r = await upload(clip(), { sub: "dictating-user", roles: ["user"], email: "allowed@example.com", emailVerified: true });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ text: "Hello there." });
+    expect(seen[0]!.url).toBe("https://ai.test/v1/audio/transcriptions");
+    expect(seen[0]!.headers.get("x-test-header")).toBe("yes");
+    expect(seen[0]!.form!.get("model")).toBe("test-transcribe");
+    expect((seen[0]!.form!.get("file") as File).name).toBe("dictation.webm");
+    expect(seen[0]!.form!.get("parallel_tool_calls")).toBeNull();
+  });
+
+  it("rejects what the provider would not take", async () => {
+    installUpstream(capableProvider);
+    expect((await upload(null)).status).toBe(400);
+    expect((await upload("not a file")).status).toBe(400);
+    expect((await upload(clip("video/quicktime"))).status).toBe(400);
+    expect((await upload(new Blob([], { type: "audio/webm" }))).status).toBe(400);
+    expect((await api("/api/ask/transcribe", { method: "POST", anonymous: true, body: new FormData() })).status).toBe(401);
+  });
+
+  it("passes provider failures on as 502 with the provider's message", async () => {
+    installUpstream(() => jsonRes({ error: { message: "Audio file might be corrupted or unsupported" } }, 400));
+    const r = await upload(clip());
+    expect(r.status).toBe(502);
+    const body = (await r.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("transcribe_unavailable");
+    expect(body.error.message).toContain("corrupted or unsupported");
+  });
+
+  it("is off when the saved settings have no transcription model, and old rows fall back to the deployment's", async () => {
+    await json<AiSettingsOut>("/api/ai/settings", { method: "PUT", body: { baseUrl: "https://custom.test/v1", model: "m" } });
+    expect((await upload(clip())).status).toBe(503);
+
+    // A row saved before the setting existed has no transcribeModel at all.
+    await env.DB.prepare("update app_settings set value = json_remove(value, '$.transcribeModel') where key = 'ai_provider'").run();
+    const s = await json<AiSettingsOut>("/api/ai/settings");
+    expect(s.body.active.transcribeModel).toBe("test-transcribe");
+    expect((await json("/api/ask/config")).body).toMatchObject({ transcribe: true });
+
+    const saved = await json<AiSettingsOut>("/api/ai/settings", { method: "PUT", body: { baseUrl: GATEWAY, model: "openai/gpt-6.1-luna", transcribeModel: "openai/gpt-transcribe" } });
+    expect(saved.body.active.transcribeModel).toBe("openai/gpt-transcribe");
+    const seen = installUpstream(capableProvider);
+    expect((await upload(clip("audio/mp4"))).status).toBe(200);
+    expect(seen[0]!.url).toBe("https://gateway.ai.cloudflare.com/v1/acct/gw/openai/audio/transcriptions");
+    expect(seen[0]!.form!.get("model")).toBe("gpt-transcribe");
+    expect((seen[0]!.form!.get("file") as File).name).toBe("dictation.mp4");
+    await json("/api/ai/settings", { method: "DELETE" });
+  });
+});

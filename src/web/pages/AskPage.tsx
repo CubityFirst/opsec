@@ -5,6 +5,7 @@ import { mentionMarkdown } from "@shared/mentions";
 import { ASK_IMAGES_MAX_TOTAL_BYTES, ASK_MAX_IMAGES } from "@shared/schemas/ask";
 import { toast } from "sonner";
 import { ConversationList } from "@/components/ask/ConversationList";
+import { appendDictation, DictateButton } from "@/components/DictateButton";
 import { ImagePreviewDialog } from "@/components/ask/ImagePreviewDialog";
 import { MessageList } from "@/components/ask/MessageList";
 import { QuickReplies } from "@/components/ask/QuickReplies";
@@ -279,6 +280,7 @@ export function AskPage() {
             <Button type="button" variant="ghost" size="sm" onClick={() => fileRef.current?.click()} disabled={streaming || images.length >= ASK_MAX_IMAGES}>
               <ImagePlusIcon /> Images
             </Button>
+            <DictateButton onText={(text) => setQuestion((q) => appendDictation(q, text))} disabled={loading} />
             <input
               ref={fileRef}
               type="file"
