@@ -51,6 +51,13 @@ The build writes `.cloudflare/output` and records mode `prod` in it; the deploy 
 refuses one recorded in any other mode, so a template build can never reach this Worker that way. Secrets (`SESSION_SECRET`, `OIDC_CLIENT_SECRET`,
 `AI_API_KEY`) live on the Worker and survive deploys.
 
+Workers Builds runs `cf deploy` non-interactively, and that refuses to upload over a Worker whose last
+change came from outside the CLI (a dashboard edit, or a version uploaded straight through the API):
+the log shows "Aborting the upload operation because of conflicts" and then "Deploy complete", and
+the build still fails. Deploy once from a terminal with `npm run deploy:prod`, which asks before
+overriding, and the next push builds green again. To avoid the problem, ship through a push or the
+CLI, not through the dashboard or the API.
+
 ## Schema changes
 
 1. Edit `src/worker/db/schema.ts`
