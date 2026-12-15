@@ -266,6 +266,14 @@ describe("dictation", () => {
     expect((seen[0]!.form!.get("file") as File).size).toBe(3 * 1024 * 1024);
   });
 
+  it("refuses a declared body over the dictation limit before reading it", async () => {
+    const seen = installUpstream(capableProvider);
+    const r = await upload(new Blob([new Uint8Array(25 * 1024 * 1024)], { type: "audio/webm" }));
+    expect(r.status).toBe(413);
+    expect(((await r.json()) as { error: { message: string } }).error.message).toContain("24 MB");
+    expect(seen).toHaveLength(0);
+  });
+
   it("cuts off an oversized body that has no Content-Length before parsing it", async () => {
     installUpstream(capableProvider);
     const chunk = new Uint8Array(1024 * 1024);

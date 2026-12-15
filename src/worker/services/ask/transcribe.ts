@@ -4,6 +4,8 @@ import type { AiProvider } from "./provider";
 
 /** OpenAI refuses uploads over 25 MB; stay under it with room for the multipart envelope. */
 export const TRANSCRIBE_MAX_BYTES = 24 * 1024 * 1024;
+/** Whole request: the clip plus room for the multipart envelope. */
+export const TRANSCRIBE_BODY_LIMIT = TRANSCRIBE_MAX_BYTES + 64 * 1024;
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
 
 /** Providers detect the container from the file name, so the upload needs the right extension. */

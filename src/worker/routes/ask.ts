@@ -11,7 +11,7 @@ import { classifyAskError } from "../services/ask/errors";
 import { deploymentTimeZone } from "../services/ask/prompt";
 import { testFetch } from "../services/ask/provider";
 import { runAsk } from "../services/ask/run";
-import { audioExtension, TRANSCRIBE_MAX_BYTES, transcribeAudio } from "../services/ask/transcribe";
+import { audioExtension, TRANSCRIBE_BODY_LIMIT, TRANSCRIBE_MAX_BYTES, transcribeAudio } from "../services/ask/transcribe";
 
 const app = new Hono<AppEnv>();
 
@@ -89,7 +89,7 @@ app.post("/ask/transcribe", async (c) => {
   if (!user) throw ApiError.unauthorized();
   const { provider } = await resolveProvider(c.get("db"), c.env);
   if (!provider.baseUrl || !provider.transcribeModel) throw new ApiError(503, "internal", "Dictation is not configured (no transcription model)");
-  const body = await readLimited(c.req.raw, TRANSCRIBE_MAX_BYTES + 64 * 1024);
+  const body = await readLimited(c.req.raw, TRANSCRIBE_BODY_LIMIT);
   if (!body) throw ApiError.tooLarge("Recording is too long; keep it under about 20 minutes");
   const form = await new Response(body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData().catch(() => null);
   const audio = form?.get("audio");
