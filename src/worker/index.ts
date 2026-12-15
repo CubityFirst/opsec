@@ -112,7 +112,8 @@ const JSON_BODY_LIMIT = 1024 * 1024;
 const ASK_BODY_LIMIT = 12 * 1024 * 1024;
 app.use("/api/*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  const isUpload = /^\/api\/contacts\/[^/]+\/avatar$/.test(path) || /^\/api\/interactions\/[^/]+\/files$/.test(path);
+  // Dictation enforces its own (larger) cap while streaming the body: see readLimited in routes/ask.ts.
+  const isUpload = /^\/api\/contacts\/[^/]+\/avatar$/.test(path) || /^\/api\/interactions\/[^/]+\/files$/.test(path) || path === "/api/ask/transcribe";
   if (!isUpload && c.req.method !== "GET" && c.req.method !== "HEAD") {
     const limit = path === "/api/ask" ? ASK_BODY_LIMIT : JSON_BODY_LIMIT;
     const len = Number(c.req.header("content-length") ?? "0");

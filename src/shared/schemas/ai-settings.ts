@@ -26,7 +26,15 @@ export const aiSettingsUpdateSchema = z.object({
     .trim()
     .url("Must be a URL")
     .max(500)
-    .refine((u) => /^https?:\/\//i.test(u), "Must start with http:// or https://"),
+    .refine((u) => /^https?:\/\//i.test(u), "Must start with http:// or https://")
+    .refine((u) => {
+      try {
+        const x = new URL(u);
+        return !x.username && !x.password && !x.search && !x.hash;
+      } catch {
+        return false;
+      }
+    }, "No credentials, query string or fragment in the base URL: use the key and header fields"),
   model: nonBlank(200),
   label: z.string().trim().max(100).default(""),
   extraBody: jsonObjectText.default(""),

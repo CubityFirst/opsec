@@ -44,8 +44,28 @@ export function createAskClient(p: AiProvider, fetchImpl?: typeof fetch, baseUrl
     defaultHeaders: keyed ? extraHeaders(p) : { ...extraHeaders(p), Authorization: null },
     maxRetries: 1,
     timeout: PROVIDER_TIMEOUT_MS,
+    // Never follow a redirect: the key and extra headers are bound to the configured origin
+    // (see mergeProvider), and fetch would carry custom headers to wherever a 3xx points.
+    // A redirect therefore surfaces as an upstream error.
+    fetchOptions: { redirect: "manual" },
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
   });
+}
+
+/** Credential values that must never appear in an error shown to a user or written to the logs. */
+export function providerSecrets(p: Pick<AiProvider, "apiKey" | "extraHeaders">): string[] {
+  const out: string[] = [];
+  if (hasProviderKey(p)) out.push(p.apiKey.trim());
+  try {
+    for (const v of Object.values(extraHeaders(p))) {
+      out.push(v);
+      const m = /^\s*(?:bearer|basic)\s+(.+)$/i.exec(v);
+      if (m) out.push(m[1]!.trim());
+    }
+  } catch {
+    /* invalid JSON: nothing was sent */
+  }
+  return out;
 }
 
 export function askConfig(p: AiProvider): AskConfig {
@@ -75,5 +95,8 @@ export function providerRoute(baseUrl: string, model: string, defaultProvider = 
   if (!m) return { baseUrl, model, prefix: "" };
   const slash = model.indexOf("/");
   const provider = slash > 0 ? model.slice(0, slash) : defaultProvider;
+  // The provider becomes a path segment: anything but a plain name ("../", "?", "#") could
+  // steer the stored gateway credentials to another path, so refuse it.
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(provider)) throw new Error(`Ask is not configured: "${provider.slice(0, 40)}" is not an AI Gateway provider name`);
   return { baseUrl: `${m[1]}/${provider}`, model: slash > 0 ? model.slice(slash + 1) : model, prefix: `${provider}/` };
 }

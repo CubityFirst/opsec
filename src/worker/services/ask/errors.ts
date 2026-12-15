@@ -10,8 +10,24 @@ function upstreamDetail(err: InstanceType<typeof OpenAI.APIError>): string {
   return raw.replace(/\s+/g, " ").slice(0, 300);
 }
 
-/** Map SDK/provider failures to a stable code and a message safe to show in the UI. */
-export function classifyAskError(err: unknown): { code: string; message: string } {
+/** Replace any of `secrets` (the provider key, header values) that an upstream message echoes back. */
+export function redactSecrets(message: string, secrets: readonly string[]): string {
+  let out = message;
+  for (const s of secrets) if (s.length >= 8) out = out.split(s).join("[redacted]");
+  return out;
+}
+
+/**
+ * Map SDK/provider failures to a stable code and a message safe to show in the UI. Pass the
+ * provider's secrets (`providerSecrets`) so a provider that echoes a credential in its error
+ * cannot hand it to the browser or the logs.
+ */
+export function classifyAskError(err: unknown, secrets: readonly string[] = []): { code: string; message: string } {
+  const { code, message } = classify(err);
+  return { code, message: redactSecrets(message, secrets) };
+}
+
+function classify(err: unknown): { code: string; message: string } {
   if (err instanceof OpenAI.AuthenticationError) return { code: "provider_auth", message: `The model provider rejected the credentials: ${upstreamDetail(err)}` };
   if (err instanceof OpenAI.RateLimitError) return { code: "rate_limited", message: "The model provider is rate limiting; try again shortly." };
   if (err instanceof OpenAI.APIConnectionError) return { code: "provider_unreachable", message: "Could not reach the model provider." };

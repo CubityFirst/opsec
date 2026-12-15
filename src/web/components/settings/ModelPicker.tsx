@@ -32,6 +32,7 @@ export function ModelPicker({
   loading,
   onLoad,
   placeholder,
+  disabled,
 }: {
   id: string;
   value: string;
@@ -41,6 +42,8 @@ export function ModelPicker({
   loading: boolean;
   onLoad: () => void;
   placeholder?: string;
+  /** The list needs a base URL to ask. */
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const list = models?.ok ? models.models : [];
@@ -57,7 +60,7 @@ export function ModelPicker({
         <div className="flex gap-1">
           <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} spellCheck={false} className="min-w-0 flex-1" />
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" aria-label="Choose from the provider's models" title="Choose from the provider's models">
+            <Button type="button" variant="outline" size="icon" aria-label="Choose from the provider's models" title="Choose from the provider's models" disabled={disabled}>
               <ChevronsUpDownIcon />
             </Button>
           </PopoverTrigger>
@@ -98,8 +101,8 @@ export function ModelPicker({
                           setOpen(false);
                         }}
                       >
-                        <span className="min-w-0 truncate font-mono text-xs">{m.id}</span>
-                        {createdLabel(m) && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{createdLabel(m)}</span>}
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs">{m.id}</span>
+                        {createdLabel(m) && <span className="shrink-0 text-xs text-muted-foreground">{createdLabel(m)}</span>}
                       </CommandItem>
                     ))}
                   </CommandGroup>

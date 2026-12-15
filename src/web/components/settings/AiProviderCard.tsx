@@ -1,5 +1,5 @@
 import { CheckCircle2Icon, FlaskConicalIcon, ListChecksIcon, SaveIcon, SparklesIcon, Undo2Icon, XCircleIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AI_PRESETS, type AiModelsResult, type AiProviderView, type AiSettingsInput, type AiTestResult } from "@shared/schemas/ai-settings";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +38,15 @@ function guessPreset(baseUrl: string): string {
   return "custom";
 }
 
+/**
+ * What decides which models the provider offers: base URL, credentials, and behind AI
+ * Gateway's /compat the provider part of the model id (it picks the gateway route).
+ */
+function connectionKey(f: FormState, clearKey: boolean, clearHeaders: boolean): string {
+  const provider = f.model.includes("/") ? f.model.slice(0, f.model.indexOf("/")) : "";
+  return JSON.stringify([f.baseUrl.trim(), f.apiKey, f.extraHeaders.trim(), provider, clearKey, clearHeaders]);
+}
+
 const bareModel = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 
 /** Keep the Ask header label in step with a model change when it names the old model ("gpt-x via AI Gateway"). */
@@ -60,6 +69,10 @@ export function AiProviderCard() {
   const [clearKey, setClearKey] = useState(false);
   const [clearHeaders, setClearHeaders] = useState(false);
   const [result, setResult] = useState<AiTestResult | null>(null);
+  // Identifies the connection a model list or a comparison belongs to.
+  const connKey = form ? connectionKey(form, clearKey, clearHeaders) : "";
+  const connKeyRef = useRef(connKey);
+  connKeyRef.current = connKey;
 
   const data = settings.data;
   useEffect(() => {
@@ -85,9 +98,10 @@ export function AiProviderCard() {
   const presetInfo = AI_PRESETS.find((p) => p.id === preset);
   const busy = save.isPending || reset.isPending || test.isPending;
   const set = (patch: Partial<FormState>) => {
+    const next = { ...form, ...patch };
     // A different connection may offer different models: list them again on next open.
-    if ("baseUrl" in patch || "apiKey" in patch || "extraHeaders" in patch) setModels(null);
-    setForm((f) => (f ? { ...f, ...patch } : f));
+    if (connectionKey(next, clearKey, clearHeaders) !== connKey) setModels(null);
+    setForm(next);
   };
 
   const applyPreset = (id: string) => {
@@ -126,11 +140,15 @@ export function AiProviderCard() {
     setResult(null);
   };
 
-  const loadModels = () =>
+  const loadModels = () => {
+    const key = connKey;
+    // A reply for a connection the form has since moved away from is dropped.
+    const keep = (r: AiModelsResult) => connKeyRef.current === key && setModels(r);
     listModels.mutate(payload(), {
-      onSuccess: setModels,
-      onError: (e) => setModels({ ok: false, code: "error", message: errorMessage(e) }),
+      onSuccess: keep,
+      onError: (e) => keep({ ok: false, code: "error", message: errorMessage(e) }),
     });
+  };
 
   const onTest = () => {
     setResult(null);
@@ -164,7 +182,7 @@ export function AiProviderCard() {
         </CardTitle>
         <CardDescription>
           Any OpenAI-compatible chat-completions endpoint. Settings saved here override the Worker's AI_* vars and secrets immediately; secrets are stored
-          encrypted and never shown again. Changing the base URL to another host clears the stored key and headers, so enter them again.
+          encrypted and never shown again. Changing the base URL to another host (or another AI Gateway) clears the stored key and headers, so enter them again.
           {data.secretsUnreadable && " The stored key and headers could not be decrypted (SESSION_SECRET changed?): enter them again."}
         </CardDescription>
       </CardHeader>
@@ -203,6 +221,7 @@ export function AiProviderCard() {
               models={models}
               loading={listModels.isPending}
               onLoad={loadModels}
+              disabled={!form.baseUrl.trim()}
               placeholder="model name as the provider expects it"
             />
           </div>
@@ -222,6 +241,7 @@ export function AiProviderCard() {
             models={models}
             loading={listModels.isPending}
             onLoad={loadModels}
+            disabled={!form.baseUrl.trim()}
             placeholder="blank turns dictation off"
           />
           <p className="text-xs text-muted-foreground">
@@ -242,7 +262,10 @@ export function AiProviderCard() {
           />
           {active.apiKeySet && !form.apiKey && (
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={clearKey} onChange={(e) => setClearKey(e.target.checked)} /> Clear the stored key (use “none” for BYOK gateways and
+              <input type="checkbox" checked={clearKey} onChange={(e) => {
+                  setClearKey(e.target.checked);
+                  setModels(null);
+                }} /> Clear the stored key (use “none” for BYOK gateways and
               local servers)
             </label>
           )}
@@ -265,7 +288,10 @@ export function AiProviderCard() {
           />
           {active.extraHeaderNames.length > 0 && !form.extraHeaders.trim() && (
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={clearHeaders} onChange={(e) => setClearHeaders(e.target.checked)} /> Clear the stored headers
+              <input type="checkbox" checked={clearHeaders} onChange={(e) => {
+                  setClearHeaders(e.target.checked);
+                  setModels(null);
+                }} /> Clear the stored headers
             </label>
           )}
         </div>
@@ -332,6 +358,7 @@ export function AiProviderCard() {
           loadingModels={listModels.isPending}
           onLoadModels={loadModels}
           connection={payload}
+          connectionKey={connKey}
           current={{ model: form.model.trim(), transcribeModel: form.transcribeModel.trim() }}
           onUse={(kind, id) => {
             set(kind === "chat" ? { model: id, label: relabel(form.label, form.model, id) } : { transcribeModel: id });

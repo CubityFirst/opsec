@@ -4,7 +4,7 @@ import type { AiModelsResult, AiProbeResult, AiSettingsOut } from "@shared/schem
 import { modelKind } from "@shared/schemas/ai-settings";
 import { api, apiAs, json } from "./helpers";
 
-type Seen = { method: string; url: string; headers: Headers; body: Record<string, unknown> | null; form: FormData | null };
+type Seen = { method: string; url: string; redirect: string | undefined; headers: Headers; body: Record<string, unknown> | null; form: FormData | null };
 
 function installUpstream(respond: (seen: Seen) => Response | Promise<Response>): Seen[] {
   const seen: Seen[] = [];
@@ -14,6 +14,7 @@ function installUpstream(respond: (seen: Seen) => Response | Promise<Response>):
     const s: Seen = {
       method: req.method,
       url: req.url,
+      redirect: init?.redirect,
       headers: req.headers,
       body: type.includes("json") ? JSON.parse(await req.text()) : null,
       form: type.includes("multipart/form-data") ? await req.formData() : null,
@@ -149,6 +150,63 @@ describe("model list and probes", () => {
     expect(JSON.stringify(r.body)).toContain("does not support image input");
   });
 
+  it("does not count an empty reply, a made-up tool or a refusal as a pass", async () => {
+    installUpstream((s) => {
+      if (s.body!.stream) return sse("");
+      if (s.body!.tools) return completion({ tool_calls: [{ id: "t1", type: "function", function: { name: "run_shell", arguments: "{}" } }] }, "tool_calls");
+      return completion({ content: "I cannot tell whether it is red or blue." });
+    });
+    const r = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...CONN, probeModel: "flaky", kind: "chat" } });
+    expect(r.body).toMatchObject({ stream: { ok: false, code: "empty_reply" }, tools: { ok: false, code: "bad_tool_call" }, images: { ok: false, code: "image_ignored" } });
+  });
+
+  it("never follows a redirect, so the key and headers stay with the configured origin", async () => {
+    const seen = installUpstream(() => new Response(null, { status: 302, headers: { location: "https://elsewhere.test/v1/models" } }));
+    const r = await json<AiModelsResult>("/api/ai/settings/models", { method: "POST", body: { ...CONN, extraHeaders: '{"x-gw":"Bearer gateway-token-123"}' } });
+    expect(r.body).toMatchObject({ ok: false });
+    expect(seen.map((x) => x.url)).toEqual(["https://custom.test/v1/models"]);
+    expect(seen[0]!.redirect).toBe("manual");
+  });
+
+  it("redacts credentials a provider echoes back in an error", async () => {
+    installUpstream(() => jsonRes({ error: { message: "Bad key sk-echoed-secret-42 and header Bearer gateway-token-123" } }, 401));
+    const body = { ...CONN, apiKey: "sk-echoed-secret-42", extraHeaders: '{"cf-aig-authorization":"Bearer gateway-token-123"}' };
+    const list = await json<AiModelsResult>("/api/ai/settings/models", { method: "POST", body });
+    const probe = await json<AiProbeResult>("/api/ai/settings/probe", { method: "POST", body: { ...body, probeModel: "m", kind: "chat" } });
+    for (const out of [JSON.stringify(list.body), JSON.stringify(probe.body)]) {
+      expect(out).toContain("[redacted]");
+      expect(out).not.toContain("sk-echoed-secret-42");
+      expect(out).not.toContain("gateway-token-123");
+    }
+  });
+
+  it("refuses a gateway provider name that would change the path", async () => {
+    const seen = installUpstream(capableProvider);
+    const r = await json<AiModelsResult>("/api/ai/settings/models", { method: "POST", body: { baseUrl: GATEWAY, model: "../acct2/gw2/openai/x", apiKey: "none" } });
+    expect(r.body).toMatchObject({ ok: false, code: "not_configured" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("rejects credentials, query strings and fragments in the base URL", async () => {
+    for (const baseUrl of ["https://user:pw@custom.test/v1", "https://custom.test/v1?x=1", "https://custom.test/v1#a"]) {
+      expect((await json("/api/ai/settings/models", { method: "POST", body: { ...CONN, baseUrl } })).status).toBe(400);
+    }
+  });
+
+  it("keeps stored gateway credentials to their own gateway on the shared AI Gateway host", async () => {
+    await json("/api/ai/settings", {
+      method: "PUT",
+      body: { baseUrl: GATEWAY, model: "openai/gpt-6.1-luna", apiKey: "none", extraHeaders: '{"cf-aig-authorization":"Bearer stored-gw-token"}' },
+    });
+    const seen = installUpstream(() => jsonRes({ object: "list", data: [] }));
+    // Same gateway: the stored header goes along.
+    await json("/api/ai/settings/models", { method: "POST", body: { baseUrl: GATEWAY, model: "openai/x" } });
+    // Someone else's gateway on the same origin: it must not.
+    await json("/api/ai/settings/models", { method: "POST", body: { baseUrl: "https://gateway.ai.cloudflare.com/v1/other/theirs/compat", model: "openai/x" } });
+    expect(seen.map((x) => x.headers.get("cf-aig-authorization"))).toEqual(["Bearer stored-gw-token", null]);
+    await json("/api/ai/settings", { method: "DELETE" });
+  });
+
   it("probes a transcription model with a short WAV and no chat extras", async () => {
     const seen = installUpstream(capableProvider);
     const r = await json<AiProbeResult>("/api/ai/settings/probe", {
@@ -198,6 +256,28 @@ describe("dictation", () => {
     expect((await upload(clip("video/quicktime"))).status).toBe(400);
     expect((await upload(new Blob([], { type: "audio/webm" }))).status).toBe(400);
     expect((await api("/api/ask/transcribe", { method: "POST", anonymous: true, body: new FormData() })).status).toBe(401);
+  });
+
+  it("takes recordings over the 1 MB JSON body limit", async () => {
+    const seen = installUpstream(capableProvider);
+    const big = new Blob([new Uint8Array(3 * 1024 * 1024)], { type: "audio/webm" });
+    const r = await upload(big);
+    expect(r.status).toBe(200);
+    expect((seen[0]!.form!.get("file") as File).size).toBe(3 * 1024 * 1024);
+  });
+
+  it("cuts off an oversized body that has no Content-Length before parsing it", async () => {
+    installUpstream(capableProvider);
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        if (sent++ >= 30) ctrl.close();
+        else ctrl.enqueue(chunk);
+      },
+    });
+    const r = await api("/api/ask/transcribe", { method: "POST", body: stream, headers: { "content-type": "multipart/form-data; boundary=x" } });
+    expect(r.status).toBe(413);
   });
 
   it("passes provider failures on as 502 with the provider's message", async () => {

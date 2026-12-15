@@ -5,7 +5,7 @@ import type { AppVars } from "../env";
 import { decryptString, encryptString } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { nowIso } from "../lib/time";
-import { createAskClient, extraBody, extraHeaders, hasProviderKey } from "./ask/client";
+import { createAskClient, extraBody, extraHeaders, hasProviderKey, providerSecrets } from "./ask/client";
 import { classifyAskError } from "./ask/errors";
 import { envProvider, type AiEnv, type AiProvider } from "./ask/provider";
 
@@ -62,9 +62,19 @@ export async function loadStoredProvider(db: Db, env: AiEnv & SecretEnv): Promis
   };
 }
 
-function originOf(url: string): string | null {
+/**
+ * What stored secrets are bound to: the origin, and on Cloudflare's shared AI Gateway host
+ * also the account and gateway (`/v1/<account>/<gateway>`), since every customer's gateway
+ * lives on that one origin.
+ */
+function credentialScope(url: string): string | null {
   try {
-    return new URL(url).origin;
+    const u = new URL(url);
+    if (u.hostname === "gateway.ai.cloudflare.com") {
+      const [v, account, gateway] = u.pathname.split("/").filter(Boolean);
+      return `${u.origin}/${v ?? ""}/${account ?? ""}/${gateway ?? ""}`;
+    }
+    return u.origin;
   } catch {
     return null;
   }
@@ -83,10 +93,11 @@ export async function resolveProvider(
 /** Apply a settings update on top of the active config ("omit to keep" for secrets) without storing it. */
 export async function mergeProvider(db: Db, env: AiEnv & SecretEnv, input: AiSettingsUpdate): Promise<AiProvider> {
   const { provider: active } = await resolveProvider(db, env);
-  // Secrets are bound to the origin they were entered for: pointing the base URL at a
-  // different host must not carry the stored key or headers along (that would let the
+  // Secrets are bound to the origin (and AI Gateway) they were entered for: pointing the base
+  // URL at a different host or gateway must not carry the stored key or headers along (that would let the
   // Worker be used to read them back), so they have to be supplied again.
-  const sameOrigin = originOf(input.baseUrl) !== null && originOf(input.baseUrl) === originOf(active.baseUrl);
+  const scope = credentialScope(input.baseUrl);
+  const sameOrigin = scope !== null && scope === credentialScope(active.baseUrl);
   return {
     baseUrl: input.baseUrl,
     model: input.model,
@@ -156,7 +167,7 @@ export async function testProvider(p: AiProvider, fetchImpl?: typeof fetch): Pro
     const reply = res.choices[0]?.message?.content?.trim() ?? "";
     return { ok: true, ms: Date.now() - started, model: res.model || p.model, reply: reply.slice(0, 200) };
   } catch (err) {
-    const { code, message } = classifyAskError(err);
+    const { code, message } = classifyAskError(err, providerSecrets(p));
     return { ok: false, ms: Date.now() - started, code, message };
   }
 }

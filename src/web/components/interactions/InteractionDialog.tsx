@@ -199,7 +199,7 @@ export function InteractionDialog({
                 <>
                   <div className="flex items-center justify-between gap-2">
                     <Label htmlFor="i-body">Details</Label>
-                    <DictateButton label="Dictate notes" onText={(text) => field.onChange(appendDictation(field.value ?? "", text))} />
+                    <DictateButton label="Dictate notes" disabled={pending} onText={(text) => field.onChange(appendDictation(field.value ?? "", text))} />
                   </div>
                   <MentionTextarea id="i-body" rows={5} value={field.value} onChange={field.onChange} />
                 </>

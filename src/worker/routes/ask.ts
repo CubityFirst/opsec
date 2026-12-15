@@ -5,7 +5,7 @@ import { askConversationSaveSchema, askRequestSchema, type AskEvent } from "@sha
 import type { AppEnv } from "../env";
 import { ApiError, validationHook } from "../lib/errors";
 import { resolveProvider } from "../services/ai-settings";
-import { askConfig, createAskClient } from "../services/ask/client";
+import { askConfig, createAskClient, providerSecrets } from "../services/ask/client";
 import { createConversation, deleteConversation, getConversation, listConversations, saveConversation } from "../services/ask/conversations";
 import { classifyAskError } from "../services/ask/errors";
 import { deploymentTimeZone } from "../services/ask/prompt";
@@ -52,6 +52,35 @@ app.delete("/ask/conversations/:id", async (c) => {
 });
 
 /**
+ * The request body, or null once it passes `max` bytes. Counts as it streams, so a body
+ * without Content-Length (chunked) is cut off just the same before anything parses it.
+ */
+async function readLimited(req: Request, max: number): Promise<Uint8Array | null> {
+  if (Number(req.headers.get("content-length") ?? 0) > max) return null;
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
+/**
  * Dictation: one recording (multipart field `audio`) in, its text out. Nothing is stored and
  * nothing is logged beyond size and timing; the browser puts the text in the box to edit.
  */
@@ -60,9 +89,9 @@ app.post("/ask/transcribe", async (c) => {
   if (!user) throw ApiError.unauthorized();
   const { provider } = await resolveProvider(c.get("db"), c.env);
   if (!provider.baseUrl || !provider.transcribeModel) throw new ApiError(503, "internal", "Dictation is not configured (no transcription model)");
-  const length = Number(c.req.header("content-length") ?? 0);
-  if (length > TRANSCRIBE_MAX_BYTES + 64 * 1024) throw ApiError.tooLarge("Recording is too long; keep it under about 20 minutes");
-  const form = await c.req.formData().catch(() => null);
+  const body = await readLimited(c.req.raw, TRANSCRIBE_MAX_BYTES + 64 * 1024);
+  if (!body) throw ApiError.tooLarge("Recording is too long; keep it under about 20 minutes");
+  const form = await new Response(body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData().catch(() => null);
   const audio = form?.get("audio");
   if (!audio || typeof audio === "string") throw ApiError.badRequest("Expected a multipart field named audio");
   if (audio.size === 0) throw ApiError.badRequest("The recording is empty");
@@ -71,11 +100,14 @@ app.post("/ask/transcribe", async (c) => {
 
   const started = Date.now();
   try {
-    const text = await transcribeAudio(provider, audio, { fetchImpl: testFetch(c.env), signal: c.req.raw.signal });
+    // No retry: a retry would upload (and bill) the whole clip again.
+    const text = await transcribeAudio(provider, audio, { fetchImpl: testFetch(c.env), signal: c.req.raw.signal, maxRetries: 0 });
     console.log(JSON.stringify({ route: "ask.transcribe", sub: user.sub, bytes: audio.size, chars: text.length, ms: Date.now() - started }));
     return c.json({ text });
   } catch (err) {
-    const { code, message } = classifyAskError(err);
+    // The browser left; nobody is waiting for an answer or an error.
+    if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+    const { code, message } = classifyAskError(err, providerSecrets(provider));
     console.error(JSON.stringify({ route: "ask.transcribe", sub: user.sub, error: code, detail: message, ms: Date.now() - started }));
     throw new ApiError(502, "transcribe_unavailable", message);
   }
@@ -107,7 +139,7 @@ app.post("/ask", zValidator("json", askRequestSchema, validationHook), async (c)
       console.log(JSON.stringify({ route: "ask", sub: user.sub, ...result, ms: Date.now() - started }));
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      const { code, message } = classifyAskError(err);
+      const { code, message } = classifyAskError(err, providerSecrets(provider));
       console.error(JSON.stringify({ route: "ask", sub: user.sub, error: code, detail: message, ms: Date.now() - started }));
       await emit({ type: "error", code, message });
     }

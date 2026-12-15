@@ -1,6 +1,6 @@
 import { modelKind, type AiCheck, type AiModelInfo, type AiModelsResult, type AiProbeKind, type AiProbeResult } from "@shared/schemas/ai-settings";
-import { createAskClient, extraBody, providerRoute } from "./ask/client";
-import { classifyAskError } from "./ask/errors";
+import { createAskClient, extraBody, providerRoute, providerSecrets } from "./ask/client";
+import { classifyAskError, redactSecrets } from "./ask/errors";
 import type { AiProvider } from "./ask/provider";
 import { silentWav, transcribeAudio } from "./ask/transcribe";
 
@@ -32,7 +32,7 @@ export async function listModels(p: AiProvider, fetchImpl?: typeof fetch): Promi
     models.sort((a, b) => a.id.localeCompare(b.id));
     return { ok: true, models };
   } catch (err) {
-    return { ok: false, ...classifyAskError(err) };
+    return { ok: false, ...classifyAskError(err, providerSecrets(p)) };
   }
 }
 
@@ -46,15 +46,15 @@ class CheckFailed extends Error {
   }
 }
 
-async function check(run: () => Promise<string>): Promise<AiCheck> {
+async function check(secrets: readonly string[], run: () => Promise<string>): Promise<AiCheck> {
   const started = Date.now();
   try {
     const detail = await run();
     return { ok: true, ms: Date.now() - started, detail };
   } catch (err) {
     const ms = Date.now() - started;
-    if (err instanceof CheckFailed) return { ok: false, ms, code: err.code, message: err.message };
-    return { ok: false, ms, ...classifyAskError(err) };
+    if (err instanceof CheckFailed) return { ok: false, ms, code: err.code, message: redactSecrets(err.message, secrets) };
+    return { ok: false, ms, ...classifyAskError(err, secrets) };
   }
 }
 
@@ -68,8 +68,9 @@ const quoted = (s: string) => (s.trim() ? `“${clip(s.trim().replace(/\s+/g, " 
  * transcription model gets a second of silence instead. No retries: a failure is the answer.
  */
 export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind, fetchImpl?: typeof fetch): Promise<AiProbeResult> {
+  const secrets = providerSecrets(p);
   if (kind === "transcribe") {
-    const transcribe = await check(async () => {
+    const transcribe = await check(secrets, async () => {
       const text = await transcribeAudio({ ...p, transcribeModel: model }, silentWav(), { fetchImpl, maxRetries: 0, timeoutMs: PROBE_TIMEOUT_MS });
       return `Transcribed a second of silence: ${quoted(text)}`;
     });
@@ -81,7 +82,7 @@ export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind
   const base = () => ({ max_completion_tokens: 256, ...extraBody(p), model });
 
   const [stream, tools, images] = await Promise.all([
-    check(async () => {
+    check(secrets, async () => {
       const started = Date.now();
       let first: number | null = null;
       let text = "";
@@ -97,9 +98,10 @@ export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind
         text += delta;
         finish = choice?.finish_reason ?? finish;
       }
+      if (!text.trim()) throw new CheckFailed("empty_reply", `The stream ended without any text${finish ? ` (finish: ${finish})` : ""}; a reasoning model may need a lower reasoning effort in the extra request fields`);
       return `${quoted(text)}${first !== null ? `, first token after ${first} ms` : ""}${finish && finish !== "stop" ? ` (finish: ${finish})` : ""}`;
     }),
-    check(async () => {
+    check(secrets, async () => {
       const res = await client.chat.completions.create(
         {
           ...base(),
@@ -121,9 +123,18 @@ export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind
       const call = res.choices[0]?.message?.tool_calls?.[0];
       if (!call) throw new CheckFailed("no_tool_call", `Answered without calling the tool: ${quoted(res.choices[0]?.message?.content ?? "")}`);
       if (call.type !== "function") throw new CheckFailed("no_tool_call", `Returned a ${call.type} tool call instead of a function call`);
-      return `Called ${call.function.name}(${clip(call.function.arguments, 80)})`;
+      const { name, arguments: args } = call.function;
+      if (name !== "get_time") throw new CheckFailed("bad_tool_call", `Called ${clip(name, 40)}, a tool that was not offered`);
+      let zone: unknown;
+      try {
+        zone = (JSON.parse(args) as { zone?: unknown }).zone;
+      } catch {
+        throw new CheckFailed("bad_tool_call", `Called get_time with arguments that are not JSON: ${clip(args, 80)}`);
+      }
+      if (typeof zone !== "string" || !zone.trim()) throw new CheckFailed("bad_tool_call", `Called get_time without the required zone: ${clip(args, 80)}`);
+      return `Called get_time(${clip(args, 80)})`;
     }),
-    check(async () => {
+    check(secrets, async () => {
       const res = await client.chat.completions.create(
         {
           ...base(),
@@ -141,7 +152,7 @@ export async function probeModel(p: AiProvider, model: string, kind: AiProbeKind
         opts(),
       );
       const reply = res.choices[0]?.message?.content ?? "";
-      if (!/red/i.test(reply)) throw new CheckFailed("image_ignored", `Saw a red square and answered ${quoted(reply)}, so the image probably did not reach the model`);
+      if (!/\bred\b/i.test(reply) || /\b(?:cannot|can't|unable|not|no image)\b/i.test(reply)) throw new CheckFailed("image_ignored", `Was shown a red square and answered ${quoted(reply)}, so the image probably did not reach the model`);
       return `Saw the red square: ${quoted(reply)}`;
     }),
   ]);

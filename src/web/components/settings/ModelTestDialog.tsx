@@ -31,7 +31,8 @@ function probeKind(id: string, models: AiModelInfo[]): AiProbeKind {
 function CheckCell({ check }: { check: AiCheck }) {
   return (
     <span className="inline-flex items-center gap-1 whitespace-nowrap" title={check.ok ? check.detail : `${check.code}: ${check.message}`}>
-      {check.ok ? <CheckCircle2Icon className="size-4 text-green-600" /> : <XCircleIcon className="size-4 text-destructive" />}
+      {check.ok ? <CheckCircle2Icon className="size-4 text-green-600" aria-hidden /> : <XCircleIcon className="size-4 text-destructive" aria-hidden />}
+      <span className="sr-only">{check.ok ? "Passed" : "Failed"}</span>
       <span className="text-xs text-muted-foreground tabular-nums">{(check.ms / 1000).toFixed(1)} s</span>
     </span>
   );
@@ -55,6 +56,7 @@ export function ModelTestDialog({
   loadingModels,
   onLoadModels,
   connection,
+  connectionKey,
   current,
   onUse,
 }: {
@@ -64,6 +66,8 @@ export function ModelTestDialog({
   loadingModels: boolean;
   onLoadModels: () => void;
   connection: () => AiSettingsInput;
+  /** Changes whenever the connection does; results from another one are dropped. */
+  connectionKey: string;
   current: { model: string; transcribeModel: string };
   onUse: (kind: AiProbeKind, id: string) => void;
 }) {
@@ -79,17 +83,29 @@ export function ModelTestDialog({
   useEffect(() => {
     if (!open) return;
     if (!models && !loadingModels) onLoadModels();
-    setSelected((s) => (s.length ? s : [current.model, current.transcribeModel].filter(Boolean)));
+    setSelected((s) => (s.length ? s : [...new Set([current.model, current.transcribeModel].filter(Boolean))]));
     // Only on opening: later edits to the form should not reset the selection.
   }, [open]);
 
-  // Closing abandons a run; results already in stay until the next one.
+  // Closing abandons a run (no further models are started); results already in stay, the
+  // ones that never finished read "Stopped".
   useEffect(() => {
-    if (!open) {
-      runId.current++;
-      setRunning(false);
-    }
+    if (open) return;
+    runId.current++;
+    setRunning(false);
+    setRows((r) => Object.fromEntries(Object.entries(r).map(([id, row]) => [id, row.status === "running" ? { status: "error", message: "Stopped" } : row])));
   }, [open]);
+
+  // Leaving the page mid-run must not keep starting paid requests.
+  useEffect(
+    () => () => {
+      runId.current++;
+    },
+    [],
+  );
+
+  // Results describe one connection: a different base URL, key or headers makes them stale.
+  useEffect(() => setRows({}), [connectionKey]);
 
   const toggle = (id: string, on: boolean) => setSelected((s) => (on ? (s.includes(id) || s.length >= MAX_SELECTED ? s : [...s, id]) : s.filter((x) => x !== id)));
 
@@ -144,7 +160,7 @@ export function ModelTestDialog({
 
         <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
           <div className="flex min-h-0 flex-col gap-2">
-            <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter models…" spellCheck={false} />
+            <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter models…" aria-label="Filter models" spellCheck={false} />
             <div className="max-h-72 min-h-0 overflow-y-auto rounded-md border p-1 sm:max-h-none sm:flex-1">
               {loadingModels && (
                 <p className="flex items-center gap-2 p-2 text-xs text-muted-foreground">
@@ -178,7 +194,7 @@ export function ModelTestDialog({
                 addTyped();
               }}
             >
-              <Input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a model by name" spellCheck={false} className="h-8 text-xs" />
+              <Input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a model by name" aria-label="Add a model by name" spellCheck={false} className="h-8 text-xs" />
               <Button type="submit" variant="outline" size="icon" className="size-8" aria-label="Add model" disabled={!extra.trim()}>
                 <PlusIcon />
               </Button>
@@ -291,7 +307,13 @@ function ResultTable({
                     </TableCell>
                   ))
                 : columns.map((c) => (
-                    <TableCell key={c}>{row.status === "running" ? <Loader2Icon className="size-4 animate-spin text-muted-foreground" /> : <XCircleIcon className="size-4 text-destructive" />}</TableCell>
+                    <TableCell key={c}>
+                      {row.status === "running" ? (
+                        <Loader2Icon className="size-4 animate-spin text-muted-foreground" aria-label="Running" />
+                      ) : (
+                        <XCircleIcon className="size-4 text-destructive" aria-label="Failed" />
+                      )}
+                    </TableCell>
                   ))}
               <TableCell>
                 {id === current ? (
