@@ -22,15 +22,15 @@ export function AccountPage() {
   const behindAccess = access.data != null;
 
   const rows: [string, React.ReactNode][] = [
-    ["sub", <code key="sub" className="font-mono text-xs">{user.sub}</code>],
     ["name", user.name ?? <span className="text-muted-foreground">—</span>],
     [
       "email",
       <span key="email">
         {user.email ?? <span className="text-muted-foreground">—</span>}{" "}
-        {user.email && (
-          <Badge variant={user.emailVerified ? "secondary" : "outline"} className="ml-1 align-middle">
-            {user.emailVerified ? "verified" : "unverified"}
+        {/* Only worth flagging when it is not verified; a verified email is the normal case. */}
+        {user.email && !user.emailVerified && (
+          <Badge variant="outline" className="ml-1 align-middle">
+            unverified
           </Badge>
         )}
       </span>,
@@ -111,7 +111,6 @@ export function AccountPage() {
           </button>
           <CardDescription>
             {user.isAdmin ? "You have the admin role: destructive actions such as permanent deletes are enabled." : "Standard access. Permanent deletes need the admin role."}
-            {!open && " The details below come from the verified id_token."}
           </CardDescription>
         </CardHeader>
         {signInOpen && (
@@ -124,7 +123,6 @@ export function AccountPage() {
                 </div>
               ))}
             </dl>
-            <pre className="mt-4 overflow-x-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(user, null, 2)}</pre>
           </CardContent>
         )}
       </Card>
