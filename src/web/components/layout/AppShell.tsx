@@ -1,11 +1,11 @@
-import { BellIcon, CalendarRangeIcon, LayoutDashboardIcon, LogOutIcon, MapIcon, MenuIcon, SearchIcon, SparklesIcon, TagIcon, UserIcon, UsersIcon } from "lucide-react";
+import { BellIcon, CalendarRangeIcon, LayoutDashboardIcon, LogOutIcon, MapIcon, MenuIcon, PanelLeftCloseIcon, SearchIcon, SparklesIcon, TagIcon, UserIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { initials } from "@/lib/format";
 import { useAccessIdentity } from "@/lib/queries/access";
 import { useAuthUser, useLogout } from "@/lib/queries/auth";
@@ -145,7 +145,7 @@ export function AppShell() {
                 <MenuIcon />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-64 p-3">
+            <SheetContent side="left" className="w-64 p-3" showCloseButton={false}>
               <SheetTitle className="sr-only">Navigation</SheetTitle>
               <div className="flex h-full flex-col gap-6 pt-6">
                 <Brand />
@@ -159,6 +159,11 @@ export function AppShell() {
                   </div>
                 </div>
               </div>
+              <SheetClose asChild>
+                <Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label="Close navigation">
+                  <PanelLeftCloseIcon />
+                </Button>
+              </SheetClose>
             </SheetContent>
           </Sheet>
           <Brand />
