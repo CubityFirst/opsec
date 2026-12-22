@@ -7,6 +7,7 @@
 - **Ask**: tools are read-only; the model can only propose changes that you apply. Markdown from notes or the model never renders remote images. Stored provider secrets are bound to the base URL's origin: changing the host clears them so the Worker cannot be used to read a key back. Provider error bodies are not echoed to the browser.
 - **Calendar feeds**: `/calendar/<key>.ics` is public by design; the 256-bit key in the path is the credential, unknown keys are a plain 404, and the response is `private, no-cache`. Keys are stored as-is so the URL can be shown again; rotate a leaked one from the Account page.
 - **Dev routes** (`/api/dev/*`) only exist on `localhost` with `ENVIRONMENT=development`.
+- **Who gets in** (oidc mode): only verified emails on `ACCESS_ALLOWED_EMAILS`. The provider's `admin` role does not bypass the list, so making someone an administrator of the identity provider does not give them this instance.
 - **Admin role** gates cascade deletes of contacts and tags and the provider settings. Everyone allowed in can otherwise edit and delete records; run one instance per person, or put a stricter gate in front.
 
 ## Outside services: the map

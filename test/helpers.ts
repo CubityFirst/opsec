@@ -4,7 +4,7 @@ import type { contactCreateSchema } from "@shared/schemas/contact";
 import type { ContactDetail, InteractionOut, RelationshipRowOut } from "@shared/types";
 import { signSession, type SessionUser } from "../src/worker/lib/session";
 
-/** Default test identity: an admin, so every route is exercisable. */
+/** Default test identity: an admin, so every route is exercisable. Its email is on the test allowlist (vitest.config.ts). */
 export const TEST_ADMIN: SessionUser = { sub: "test-admin", email: "admin@example.com", emailVerified: true, name: "Test Admin", picture: null, roles: ["admin"] };
 
 const cookieCache = new Map<string, Promise<string>>();

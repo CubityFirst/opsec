@@ -107,7 +107,8 @@ export default defineConfig((ctx) => {
 					//   AUTH_MODE            "open" (default: no sign-in, every visitor is the owner) or "oidc"
 					//   AUTH_PROVIDER_LABEL  name on the sign-in button (default "SSO")
 					//   oidc mode            OIDC_ISSUER, OIDC_CLIENT_ID, ACCESS_ALLOWED_EMAILS (comma-separated verified
-					//                        emails; accounts with the `admin` role are always allowed)
+					//                        emails: the only accounts let in, admins included; unset = the
+					//                        provider's admins only)
 					//   Ask                  AI_BASE_URL, AI_MODEL, AI_LABEL, AI_EXTRA_BODY, AI_TRANSCRIBE_MODEL (dictation,
 					//                        e.g. "gpt-transcribe" on OpenAI) — or configure Ask from the
 					//                        Account page after deploying (docs/ask.md). Put spend limits on the

@@ -80,7 +80,8 @@ export default defineConfig(async () => {
             TEST_PROD_SERVICE_BINDINGS: await prodServiceBindings(),
             AUTH_MODE: "oidc",
             AUTH_PROVIDER_LABEL: "Test IdP",
-            ACCESS_ALLOWED_EMAILS: "allowed@example.com, Also.Allowed@Example.com",
+            // The list is the whole access policy, so the default test admin (test/helpers.ts) is on it.
+            ACCESS_ALLOWED_EMAILS: "admin@example.com, allowed@example.com, Also.Allowed@Example.com",
             AI_BASE_URL: "https://ai.test/v1",
             AI_MODEL: "test-model",
             AI_LABEL: "test",
