@@ -67,7 +67,7 @@ describe("model list and probes", () => {
   });
 
   it("groups model ids by what they are for", () => {
-    expect(modelKind("gpt-6.1-luna")).toBe("chat");
+    expect(modelKind("gpt-6-luna")).toBe("chat");
     expect(modelKind("gpt-transcribe")).toBe("transcribe");
     expect(modelKind("whisper-1")).toBe("transcribe");
     expect(modelKind("gpt-live-transcribe")).toBe("other");
@@ -88,7 +88,7 @@ describe("model list and probes", () => {
         object: "list",
         data: [
           { id: "whisper-1", object: "model", created: 1677532384, owned_by: "openai-internal" },
-          { id: "gpt-6.1-luna", object: "model", created: 1760000000, owned_by: "system" },
+          { id: "gpt-6-luna", object: "model", created: 1760000000, owned_by: "system" },
           { id: "text-embedding-3-small", object: "model", created: 0, owned_by: "" },
         ],
       }),
@@ -100,7 +100,7 @@ describe("model list and probes", () => {
     expect(r.body).toEqual({
       ok: true,
       models: [
-        { id: "gpt-6.1-luna", kind: "chat", ownedBy: "system", created: 1760000000 },
+        { id: "gpt-6-luna", kind: "chat", ownedBy: "system", created: 1760000000 },
         { id: "text-embedding-3-small", kind: "other", ownedBy: null, created: null },
         { id: "whisper-1", kind: "transcribe", ownedBy: "openai-internal", created: 1677532384 },
       ],
@@ -111,7 +111,7 @@ describe("model list and probes", () => {
     const seen = installUpstream(() => jsonRes({ object: "list", data: [{ id: "gpt-transcribe", object: "model", created: 1, owned_by: "system" }] }));
     const r = await json<AiModelsResult>("/api/ai/settings/models", {
       method: "POST",
-      body: { baseUrl: GATEWAY, model: "openai/gpt-6.1-luna", apiKey: "none", extraHeaders: '{"cf-aig-authorization":"Bearer gw"}' },
+      body: { baseUrl: GATEWAY, model: "openai/gpt-6-luna", apiKey: "none", extraHeaders: '{"cf-aig-authorization":"Bearer gw"}' },
     });
     expect(seen[0]!.url).toBe("https://gateway.ai.cloudflare.com/v1/acct/gw/openai/models");
     expect(seen[0]!.headers.get("authorization")).toBeNull();
@@ -214,7 +214,7 @@ describe("model list and probes", () => {
   it("keeps stored gateway credentials to their own gateway on the shared AI Gateway host", async () => {
     await json("/api/ai/settings", {
       method: "PUT",
-      body: { baseUrl: GATEWAY, model: "openai/gpt-6.1-luna", apiKey: "none", extraHeaders: '{"cf-aig-authorization":"Bearer stored-gw-token"}' },
+      body: { baseUrl: GATEWAY, model: "openai/gpt-6-luna", apiKey: "none", extraHeaders: '{"cf-aig-authorization":"Bearer stored-gw-token"}' },
     });
     const seen = installUpstream(() => jsonRes({ object: "list", data: [] }));
     // Same gateway: the stored header goes along.
@@ -344,7 +344,7 @@ describe("dictation", () => {
     expect(s.body.active.transcribeModel).toBe("test-transcribe");
     expect((await json("/api/ask/config")).body).toMatchObject({ transcribe: true });
 
-    const saved = await json<AiSettingsOut>("/api/ai/settings", { method: "PUT", body: { baseUrl: GATEWAY, model: "openai/gpt-6.1-luna", transcribeModel: "openai/gpt-transcribe" } });
+    const saved = await json<AiSettingsOut>("/api/ai/settings", { method: "PUT", body: { baseUrl: GATEWAY, model: "openai/gpt-6-luna", transcribeModel: "openai/gpt-transcribe" } });
     expect(saved.body.active.transcribeModel).toBe("openai/gpt-transcribe");
     const seen = installUpstream(capableProvider);
     expect((await upload(clip("audio/mp4"))).status).toBe(200);

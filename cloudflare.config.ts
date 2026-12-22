@@ -77,8 +77,8 @@ export default defineConfig((ctx) => {
 						ACCESS_ALLOWED_EMAILS: bindings.text("cubity@cubityfir.st"),
 						TIMEZONE: bindings.text("Europe/London"),
 						AI_BASE_URL: bindings.text("https://gateway.ai.cloudflare.com/v1/d843ae90cab33e54f4d284bc65d2fd6a/opsec/compat"),
-						AI_MODEL: bindings.text("openai/gpt-5.6-luna"),
-						AI_LABEL: bindings.text("gpt-5.6-luna via AI Gateway"),
+						AI_MODEL: bindings.text("openai/gpt-6-luna"),
+						AI_LABEL: bindings.text("gpt-6-luna via AI Gateway"),
 						AI_EXTRA_BODY: bindings.text("{\"reasoning_effort\":\"none\"}"),
 						AI_TRANSCRIBE_MODEL: bindings.text("openai/gpt-transcribe"),
 						// The resources keep the project's old name; Cloudflare cannot rename them.
