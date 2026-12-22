@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONTACT_COLUMNS } from "@shared/contact-columns";
 import type { ApiErrorBody, AuthUser } from "@shared/types";
-import { safeNext, signSession } from "../src/worker/lib/session";
+import { isAllowed, safeNext, signSession } from "../src/worker/lib/session";
 import { providerFetch } from "../src/worker/services/oidc";
 import { FAKE_ISSUER, type FakeAuthCode, fakeAuthCode } from "./fake-idp";
 import { api, apiAs, createContact, json } from "./helpers";
@@ -66,9 +66,12 @@ describe("auth", () => {
     expect((await api(`/api/contacts/${c.id}`, { method: "DELETE" })).status).toBe(204);
   });
 
-  it("only admits admins and allowlisted verified emails", async () => {
-    // Admin without any email: allowed.
-    expect((await apiAs({ sub: "a", roles: ["admin"] }, "/api/contacts")).status).toBe(200);
+  it("only admits allowlisted verified emails, whatever the roles", async () => {
+    // The provider's admin role is not a way in: no email, or one that is not on the list, is refused.
+    expect((await apiAs({ sub: "a", roles: ["admin"] }, "/api/contacts")).status).toBe(401);
+    expect((await apiAs({ sub: "a2", email: "boss@example.com", emailVerified: true, roles: ["user", "admin"] }, "/api/contacts")).status).toBe(401);
+    // Nor does it excuse an unverified address that is on the list.
+    expect((await apiAs({ sub: "a3", email: "allowed@example.com", emailVerified: false, roles: ["admin"] }, "/api/contacts")).status).toBe(401);
     // Allowlisted verified email, no roles: allowed (case-insensitive match).
     expect((await apiAs({ sub: "b", email: "ALLOWED@example.com", emailVerified: true }, "/api/contacts")).status).toBe(200);
     expect((await apiAs({ sub: "b2", email: "also.allowed@example.com", emailVerified: true }, "/api/contacts")).status).toBe(200);
@@ -81,6 +84,16 @@ describe("auth", () => {
     expect(me.status).toBe(403);
     expect(((await me.json()) as ApiErrorBody).error.message).toContain("not allowed");
     expect(me.headers.get("set-cookie")).toContain("opsec_session=;");
+  });
+
+  it("falls back to admins only when no allowlist is configured", () => {
+    const admin = { sub: "a", email: null, emailVerified: false, name: null, picture: null, roles: ["user", "admin"] };
+    const member = { ...admin, email: "allowed@example.com", emailVerified: true, roles: ["user"] };
+    for (const list of [undefined, "", " , "]) {
+      expect(isAllowed(admin, { ACCESS_ALLOWED_EMAILS: list })).toBe(true);
+      expect(isAllowed(member, { ACCESS_ALLOWED_EMAILS: list })).toBe(false);
+    }
+    expect(isAllowed(null, { ACCESS_ALLOWED_EMAILS: "allowed@example.com" })).toBe(false);
   });
 
   it("records the acting user's sub in the activity log", async () => {
@@ -101,7 +114,7 @@ describe("auth", () => {
     // The choice belongs to the user, not the session or the browser.
     const after = await json<AuthUser>("/api/auth/me");
     expect(after.body.preferences.contactColumns).toEqual(["country", "lastSpoke"]);
-    const other = await apiAs({ sub: "someone-else", roles: ["admin"] }, "/api/auth/me");
+    const other = await apiAs({ sub: "someone-else", email: "also.allowed@example.com", emailVerified: true, roles: ["admin"] }, "/api/auth/me");
     expect(((await other.json()) as AuthUser).preferences.contactColumns).toEqual(DEFAULT_CONTACT_COLUMNS);
     // Reverting to the default is just another patch.
     const reset = await json<AuthUser>("/api/auth/preferences", { method: "PATCH", body: { contactColumns: DEFAULT_CONTACT_COLUMNS } });
@@ -161,6 +174,14 @@ describe("auth", () => {
     const out = await api("/api/auth/logout", { method: "POST", anonymous: true, headers: { cookie: `opsec_session=${session}; opsec_id_token=${idToken}` } });
     const { logoutUrl } = (await out.json()) as { logoutUrl: string };
     expect(new URL(logoutUrl).searchParams.get("id_token_hint")).toBe(idToken);
+  });
+
+  it("turns a provider admin away at the callback when their email is not on the allowlist", async () => {
+    const res = await signIn({ sub: "idp-admin-1", email: "boss@example.com", email_verified: true, name: "Other Admin", roles: ["user", "admin"] });
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("location")!)).toContain("not allowed");
+    expect(cookieValue(res, "opsec_session")).toBeFalsy();
+    expect(cookieValue(res, "opsec_id_token")).toBeFalsy();
   });
 
   it("refuses an id_token whose signature does not match the provider's keys", async () => {

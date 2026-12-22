@@ -56,18 +56,20 @@ export function isAdmin(user: SessionUser | null | undefined): boolean {
 }
 
 /**
- * Access policy: admins always; otherwise only verified emails on the
- * ACCESS_ALLOWED_EMAILS allowlist (comma-separated, case-insensitive).
+ * Access policy. When ACCESS_ALLOWED_EMAILS (comma-separated, case-insensitive) names anyone,
+ * it is the whole policy: only a verified email on it gets in, whatever roles the account
+ * carries. The `admin` role is the provider's own flag, shared by every app that signs in
+ * through it, so on its own it decides what someone may do here (`requireAdmin`), never
+ * whether they get in. With no list at all, the provider's admins are the only people let in.
  */
 export function isAllowed(user: SessionUser | null | undefined, env: Pick<AppVars, "ACCESS_ALLOWED_EMAILS">): boolean {
   if (!user) return false;
-  if (isAdmin(user)) return true;
-  if (!user.email || !user.emailVerified) return false;
   const allowed = (env.ACCESS_ALLOWED_EMAILS ?? "")
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  return allowed.includes(user.email.toLowerCase());
+  if (allowed.length === 0) return isAdmin(user);
+  return !!user.email && user.emailVerified && allowed.includes(user.email.toLowerCase());
 }
 
 export const NOT_ALLOWED_MESSAGE = "This account is not allowed to use opsec▮.";

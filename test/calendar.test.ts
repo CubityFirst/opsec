@@ -167,9 +167,9 @@ describe("calendar feeds", () => {
 
   it("is per user and never managed with an API token", async () => {
     const mine = await feed(["bets"], "Mine");
-    const theirs = await apiAs({ sub: "someone-else", roles: ["admin"] }, "/api/calendar-feeds");
+    const theirs = await apiAs({ sub: "someone-else", email: "also.allowed@example.com", emailVerified: true, roles: ["admin"] }, "/api/calendar-feeds");
     expect(((await theirs.json()) as { items: CalendarFeedOut[] }).items.find((x) => x.id === mine.id)).toBeUndefined();
-    expect((await apiAs({ sub: "someone-else", roles: ["admin"] }, `/api/calendar-feeds/${mine.id}`, { method: "DELETE" })).status).toBe(404);
+    expect((await apiAs({ sub: "someone-else", email: "also.allowed@example.com", emailVerified: true, roles: ["admin"] }, `/api/calendar-feeds/${mine.id}`, { method: "DELETE" })).status).toBe(404);
     expect((await api("/api/calendar-feeds", { anonymous: true })).status).toBe(401);
 
     const token = await json<ApiTokenCreated>("/api/tokens", { method: "POST", body: { name: "cal", scope: "write" } });

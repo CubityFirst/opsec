@@ -3,7 +3,7 @@ import type { AskConversationOut, AskConversationSummary, AskStoredTurn } from "
 import { conversationTitle } from "../src/worker/services/ask/conversations";
 import { api, apiAs, json } from "./helpers";
 
-const OTHER = { sub: "someone-else", roles: ["admin"] };
+const OTHER = { sub: "someone-else", email: "also.allowed@example.com", emailVerified: true, roles: ["admin"] };
 
 const answer = (text: string): AskStoredTurn => ({
   role: "assistant",
